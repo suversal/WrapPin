@@ -2,6 +2,12 @@
 
 All notable public changes to WrapPin are recorded here.
 
+## [1.0.28] - 2026-11-29
+
+- Fix iOS 26+ Liquid Glass back and close buttons failing to trigger in the custom route editor, location selection card and route preview card, and restore full tap targets on icon buttons.
+- Adapt UI layouts and landscape orientations for iPhone Duo (outer/inner displays and book/tabletop hinge postures) and enable landscape sidebar layouts across the home map and custom route editor.
+- Keep precision map selection clear of safe areas and make modal cards and bottom docks adapt cleanly on shorter viewports. See the [release notes](Documentation/Release-1.0.28.md).
+
 ## [1.0.27] - 2026-11-26
 
 - Save custom routes for reuse, rename or delete them in Saved Places, and reload their waypoints, coordinate mode and speed in one tap.

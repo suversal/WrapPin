@@ -1,5 +1,11 @@
 # WrapPin releases
 
+## WrapPin 1.0.28 — Build 107
+
+Fixes iOS 26+ Liquid Glass back/close button taps, adapts layouts and orientations for iPhone Duo and landscape split-sidebar views, and improves safe-area and short-screen layout handling. [Release notes](../Documentation/Release-1.0.28.zh-CN.md) · [Verification](iPhoneDuoAndGlassFixes-build107/测试说明.md) · [Receipt](iPhoneDuoAndGlassFixes-build107/receipt.json).
+
+Downloads: [WrapPin 1.0.28](https://github.com/suversal/WrapPin/releases/tag/v1.0.28).
+
 ## WrapPin 1.0.27 — Build 106
 
 Adds saved custom routes, recent map searches, iOS 26+ Liquid Glass UI refinements, improved dock drag physics and map overlay polish. [Release notes](../Documentation/Release-1.0.27.zh-CN.md) · [Verification](SavedCustomRoutes-build106/测试说明.md) · [Receipt](SavedCustomRoutes-build106/receipt.json).
