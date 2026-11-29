@@ -1,0 +1,37 @@
+{
+  "version": "1.0.28",
+  "build": 107,
+  "date": "2026-11-29",
+  "build_timestamp_utc": "2026-11-29T14:39:00Z",
+  "source_commit": "97ff1dcd2ff57b5ffd9714e0a0a1ce16a3de8367",
+  "xcode": "27.2 (27B52)",
+  "unsigned": true,
+  "packages": [
+    {
+      "edition": "Standard",
+      "file": "WrapPin-Standard-1.0.28-build107-unsigned.ipa",
+      "bytes": 7290189,
+      "sha256": "8921ecb36b825e95c6b406467f1ecbc61e0a601df215c913df2bbf06d7892ee8",
+      "bundle_id": "com.suversal.wrappin",
+      "archive_files_match": true,
+      "architecture": "arm64"
+    },
+    {
+      "edition": "Tunnel",
+      "file": "WrapPin-Tunnel-1.0.28-build107-unsigned.ipa",
+      "bytes": 7345542,
+      "sha256": "5b3d3f3ba22a483b9906b02231ce921573c9529ed25b4abd8494c62d0c205423",
+      "bundle_id": "com.suversal.wrappin.selfsigned",
+      "archive_files_match": true,
+      "architecture": "arm64"
+    }
+  ],
+  "verification": [
+    "Debug iOS Simulator builds and Release iOS archives for both Standard and Tunnel editions with Xcode 27.2 (27B52)",
+    "IPA integrity, version/build identity, extension layout, and unsigned packaging checks via scripts/package-ipa.sh",
+    "Localization check (892 zh-Hans keys covering 655 literal UI keys and 4 App Shortcuts phrases)",
+    "iPhone Duo & adaptive layout geometry assertions (scripts/test-duo-layout.swift) and failure-stage checks",
+    "Simulator launch verification on iPhone 17 Pro (iOS 26.3)"
+  ],
+  "physical_device_testing": "The maintainer approved release publication after reviewing PR #71 and Issue #70 fixes. Both unsigned Build 107 IPAs were archived and verified locally with Xcode 27.2."
+}
