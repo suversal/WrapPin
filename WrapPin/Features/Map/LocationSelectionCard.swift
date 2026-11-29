@@ -368,6 +368,7 @@ struct LocationSelectionCard: View {
                 .foregroundStyle(isFavourite ? .pink : .secondary)
                 .symbolEffect(.bounce, value: isFavourite)
                 .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(TactilePressButtonStyle())
         .sensoryFeedback(.impact(weight: .medium), trigger: isFavourite)
@@ -380,6 +381,7 @@ struct LocationSelectionCard: View {
                     .font(.title3)
                     .foregroundStyle(.secondary)
                     .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(TactilePressButtonStyle())
             .accessibilityLabel("Clear selected location")

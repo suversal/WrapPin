@@ -460,7 +460,7 @@ struct HomeView: View {
                 .frame(minHeight: 44)
                 .liquidGlassControl(in: Capsule())
         }
-        .buttonStyle(TactilePressButtonStyle())
+        .wrapPinGlassButtonStyle()
         .accessibilityIdentifier("map.showSidebar")
     }
 
@@ -747,7 +747,7 @@ struct HomeView: View {
                 } label: {
                     ConnectionBadge(state: appModel.connectionState)
                 }
-                .buttonStyle(TactilePressButtonStyle(pressedScale: 0.96))
+                .wrapPinGlassButtonStyle(pressedScale: 0.96)
                 .accessibilityHint("Opens device pairing setup")
 
                 Spacer()
@@ -766,7 +766,7 @@ struct HomeView: View {
                                 .frame(width: 44, height: 44)
                                 .liquidGlassControl(in: Circle())
                         }
-                        .buttonStyle(TactilePressButtonStyle())
+                        .wrapPinGlassButtonStyle()
                         .disabled(!canRequestRealLocation || walkingSimulation.locksDestination)
                         .accessibilityLabel("Custom route")
                         .accessibilityIdentifier("map.customRoute")
@@ -780,7 +780,7 @@ struct HomeView: View {
                                 .frame(width: 44, height: 44)
                                 .liquidGlassControl(in: Circle())
                         }
-                        .buttonStyle(TactilePressButtonStyle())
+                        .wrapPinGlassButtonStyle()
                         .accessibilityLabel("Favourites and history")
 
                         Button {
@@ -792,7 +792,7 @@ struct HomeView: View {
                                 .frame(width: 44, height: 44)
                                 .liquidGlassControl(in: Circle())
                         }
-                        .buttonStyle(TactilePressButtonStyle())
+                        .wrapPinGlassButtonStyle()
                         .accessibilityLabel("Settings")
                     }
                 }
@@ -877,7 +877,7 @@ struct HomeView: View {
                         interactive: true
                     )
                 }
-                .buttonStyle(TactilePressButtonStyle(pressedScale: 0.98))
+                .wrapPinGlassButtonStyle(pressedScale: 0.98)
                 .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
         }
@@ -958,7 +958,7 @@ struct HomeView: View {
                                     tint: followsSimulatedLocation ? .blue : nil
                                 )
                         }
-                        .buttonStyle(TactilePressButtonStyle())
+                        .wrapPinGlassButtonStyle()
                         .sensoryFeedback(.selection, trigger: followsSimulatedLocation)
                         .accessibilityLabel(
                             followsSimulatedLocation
@@ -974,7 +974,7 @@ struct HomeView: View {
                                 .frame(width: 44, height: 44)
                                 .liquidGlassControl(in: Circle())
                         }
-                        .buttonStyle(TactilePressButtonStyle())
+                        .wrapPinGlassButtonStyle()
                         .accessibilityLabel("Return map to north")
                         .transition(reduceMotion ? .opacity : .scale(scale: 0.85).combined(with: .opacity))
                     }
@@ -999,7 +999,7 @@ struct HomeView: View {
                             .frame(width: 44, height: 44)
                             .liquidGlassControl(in: Circle())
                         }
-                        .buttonStyle(TactilePressButtonStyle())
+                        .wrapPinGlassButtonStyle()
                         .disabled(mapModel.isFindingRealLocation)
                         .accessibilityLabel("Show my current location")
                         .transition(reduceMotion ? .opacity : .scale(scale: 0.85).combined(with: .opacity))
@@ -1031,7 +1031,7 @@ struct HomeView: View {
                 .frame(width: 44, height: 44)
                 .liquidGlassControl(in: Circle())
         }
-        .buttonStyle(TactilePressButtonStyle())
+        .wrapPinGlassButtonStyle()
         .accessibilityLabel(title)
     }
 

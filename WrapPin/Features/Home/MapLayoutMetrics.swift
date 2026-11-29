@@ -139,7 +139,7 @@ enum MapLayoutMetrics {
     }
 }
 
-#if canImport(SwiftUI)
+#if canImport(SwiftUI) && os(iOS)
 extension MapLayoutMetrics.DivisionGuide {
     static func from(_ geometry: GeometryProxy) -> MapLayoutMetrics.DivisionGuide {
         if #available(iOS 27.1, *) {

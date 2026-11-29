@@ -52,8 +52,7 @@ struct MapSearchBar: View {
             in: RoundedRectangle(
                 cornerRadius: dynamicTypeSize.isAccessibilitySize ? 24 : 26,
                 style: .continuous
-            ),
-            interactive: true
+            )
         )
         .animation(
             reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.82),
