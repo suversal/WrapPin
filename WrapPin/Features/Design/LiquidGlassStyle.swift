@@ -38,6 +38,7 @@ private struct LiquidGlassSurfaceModifier<S: InsettableShape>: ViewModifier {
     func body(content: Content) -> some View {
         if reduceTransparency {
             content
+                .contentShape(shape)
                 .background(
                     tint?.opacity(0.14) ?? Color(uiColor: .secondarySystemBackground),
                     in: shape
@@ -54,9 +55,12 @@ private struct LiquidGlassSurfaceModifier<S: InsettableShape>: ViewModifier {
                     y: prominentShadow ? 8 : 4
                 )
         } else if #available(iOS 26, *) {
-            content.glassEffect(resolvedGlass, in: shape)
+            content
+                .contentShape(shape)
+                .glassEffect(resolvedGlass, in: shape)
         } else {
             content
+                .contentShape(shape)
                 .background {
                     shape
                         .fill(.regularMaterial)
@@ -142,12 +146,35 @@ struct TactilePressButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
+            .contentShape(Rectangle())
             .scaleEffect(configuration.isPressed && !reduceMotion ? pressedScale : 1)
             .opacity(configuration.isPressed ? 0.88 : 1)
             .animation(
                 reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.72),
                 value: configuration.isPressed
             )
+    }
+}
+
+/// Uses `.plain` on iOS 26+ when Liquid Glass already provides native interactive
+/// press feedback, avoiding gesture/animation conflicts with `.glassEffect(.interactive())`,
+/// while keeping `TactilePressButtonStyle` on iOS 18–25 and Reduce Transparency.
+private struct WrapPinGlassButtonStyleModifier: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    let pressedScale: CGFloat
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26, *), !reduceTransparency {
+            content.buttonStyle(.plain)
+        } else {
+            content.buttonStyle(TactilePressButtonStyle(pressedScale: pressedScale))
+        }
+    }
+}
+
+extension View {
+    func wrapPinGlassButtonStyle(pressedScale: CGFloat = 0.94) -> some View {
+        modifier(WrapPinGlassButtonStyleModifier(pressedScale: pressedScale))
     }
 }
 

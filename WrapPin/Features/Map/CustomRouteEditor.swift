@@ -308,9 +308,10 @@ struct CustomRouteEditor: View {
                 } label: {
                     Image(systemName: "chevron.left")
                         .frame(width: 44, height: 44)
+                        .contentShape(Circle())
                         .liquidGlassControl(in: Circle())
                 }
-                .buttonStyle(TactilePressButtonStyle())
+                .wrapPinGlassButtonStyle()
                 .accessibilityLabel("Cancel")
                 .accessibilityIdentifier("customRoute.cancel")
                 Spacer()
@@ -328,7 +329,11 @@ struct CustomRouteEditor: View {
 
     private var routeMapControls: some View {
         VStack(spacing: 10) {
-            Button(action: fitRoute) { Image(systemName: "arrow.up.left.and.arrow.down.right").frame(width: 44, height: 44) }
+            Button(action: fitRoute) {
+                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
                 .accessibilityLabel("Show whole route")
                 .accessibilityIdentifier("customRoute.overview")
                 .disabled(points.isEmpty)
@@ -336,14 +341,16 @@ struct CustomRouteEditor: View {
                 Group {
                     if isWaitingForCurrentLocation { ProgressView().controlSize(.small) }
                     else { Image(systemName: "location.fill") }
-                }.frame(width: 44, height: 44)
+                }
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
             }
             .foregroundStyle(.blue)
             .disabled(isWaitingForCurrentLocation)
             .accessibilityLabel("Show my current location")
             .accessibilityIdentifier("customRoute.currentLocation")
         }
-        .buttonStyle(TactilePressButtonStyle())
+        .wrapPinGlassButtonStyle()
         .font(.system(size: 17, weight: .semibold))
         .liquidGlassSurface(
             in: RoundedRectangle(cornerRadius: 22, style: .continuous),
@@ -361,6 +368,7 @@ struct CustomRouteEditor: View {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 17, weight: .semibold))
                         .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Cancel")
@@ -804,6 +812,7 @@ struct CustomRouteEditor: View {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 18)).foregroundStyle(.secondary)
                         .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Delete route point")

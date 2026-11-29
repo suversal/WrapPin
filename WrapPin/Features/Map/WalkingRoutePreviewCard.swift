@@ -103,6 +103,7 @@ struct WalkingRoutePreviewCard: View {
                             .foregroundStyle(isCustomRouteFavourite ? .pink : .secondary)
                             .symbolEffect(.bounce, value: isCustomRouteFavourite)
                             .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(TactilePressButtonStyle())
                     .sensoryFeedback(.impact(weight: .medium), trigger: isCustomRouteFavourite)
@@ -114,6 +115,7 @@ struct WalkingRoutePreviewCard: View {
                         .font(.system(size: 18, weight: .semibold))
                         .labelStyle(.iconOnly)
                         .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                         .accessibilityIdentifier("customRoute.editPreview")
                 }
                 if canClose {
@@ -122,6 +124,7 @@ struct WalkingRoutePreviewCard: View {
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(.secondary)
                             .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Close route preview")
