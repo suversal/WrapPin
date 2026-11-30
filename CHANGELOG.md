@@ -2,6 +2,12 @@
 
 All notable public changes to WrapPin are recorded here.
 
+## [1.0.29] - 2026-11-30
+
+- Add a Straight line / Walking / Driving routing selector to the custom route editor, with multi-route suggestions for 2-point routes, sequential road routing for up to 25 waypoints, and offline-cached saved road routes.
+- Fix closing a custom route preview leaving the route's destination pinned as a selected map point.
+- Automatically reopen the custom route editor with the current waypoints, routing style, coordinate mode and speed after stopping a custom route simulation. See the [release notes](Documentation/Release-1.0.29.md).
+
 ## [1.0.28] - 2026-11-29
 
 - Fix iOS 26+ Liquid Glass back and close buttons failing to trigger in the custom route editor, location selection card and route preview card, and restore full tap targets on icon buttons.

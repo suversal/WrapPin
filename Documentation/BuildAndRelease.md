@@ -4,7 +4,7 @@ This guide covers WrapPin's development builds and IPA release workflow.
 
 ## Current release tracks
 
-- Current release: `1.0.28`, Build `107`, with iOS 26+ Liquid Glass back/close button fixes, iPhone Duo layout and hinge adaptation, and landscape sidebar layouts. Both unsigned packages are attached to [v1.0.28](https://github.com/suversal/WrapPin/releases/tag/v1.0.28). See the [Build 107 receipt](../Releases/iPhoneDuoAndGlassFixes-build107/receipt.json).
+- Current release: `1.0.29`, Build `108`, with custom route straight/road routing selection, stop-to-edit custom route flow, and custom route preview close fix. Both unsigned packages are attached to [v1.0.29](https://github.com/suversal/WrapPin/releases/tag/v1.0.29). See the [Build 108 receipt](../Releases/CustomRoadRoutes-build108/receipt.json).
 - Standard edition (SideStore): bundle identifier `com.suversal.wrappin`
 - Tunnel edition: bundle identifier `com.suversal.wrappin.selfsigned`; extension: `com.suversal.wrappin.selfsigned.tunnel`
 - Minimum deployment target: iOS 18.0; iOS 18–26 requires an imported computer-generated RPPairing record
