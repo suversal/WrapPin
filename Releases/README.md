@@ -1,5 +1,11 @@
 # WrapPin releases
 
+## WrapPin 1.0.29 — Build 108
+
+Adds Straight line / Walking / Driving road routing to custom routes, fixes closing a custom route preview leaving the destination pinned, and reopens the custom route editor after stopping simulation. [Release notes](../Documentation/Release-1.0.29.zh-CN.md) · [Verification](CustomRoadRoutes-build108/测试说明.md) · [Receipt](CustomRoadRoutes-build108/receipt.json).
+
+Downloads: [WrapPin 1.0.29](https://github.com/suversal/WrapPin/releases/tag/v1.0.29).
+
 ## WrapPin 1.0.28 — Build 107
 
 Fixes iOS 26+ Liquid Glass back/close button taps, adapts layouts and orientations for iPhone Duo and landscape split-sidebar views, and improves safe-area and short-screen layout handling. [Release notes](../Documentation/Release-1.0.28.zh-CN.md) · [Verification](iPhoneDuoAndGlassFixes-build107/测试说明.md) · [Receipt](iPhoneDuoAndGlassFixes-build107/receipt.json).

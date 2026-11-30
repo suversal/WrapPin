@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <strong>Current release:</strong> 1.0.28 (Build 107) · <strong>Minimum:</strong> iOS/iPadOS 18.0
+  <strong>Current release:</strong> 1.0.29 (Build 108) · <strong>Minimum:</strong> iOS/iPadOS 18.0
 </p>
 
 <p align="center">
@@ -34,7 +34,7 @@ WrapPin is an unofficial community fork of [Roam Control](https://github.com/sea
 
 > Use WrapPin only on devices you own and control. Do not use it to deceive other people, fabricate evidence, bypass security restrictions, or break the rules of third-party services.
 
-Version 1.0.28 fixes iOS 26+ Liquid Glass back and close button taps, adapts layouts and orientations for iPhone Duo and landscape split-sidebar views, and improves safe-area and short-screen layout handling. [Release notes](Documentation/Release-1.0.28.md) · [iPad layout](Documentation/iPadLayout.md)
+Version 1.0.29 adds Straight line / Walking / Driving road planning to custom routes, fixes closing a custom route preview leaving the destination selected, and reopens the custom route editor after stopping simulation. [Release notes](Documentation/Release-1.0.29.md) · [iPad layout](Documentation/iPadLayout.md)
 
 ## Contents
 

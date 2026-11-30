@@ -1,0 +1,37 @@
+{
+  "version": "1.0.29",
+  "build": 108,
+  "date": "2026-11-30",
+  "build_timestamp_utc": "2026-11-30T12:56:00Z",
+  "source_commit": "43175ae5545ea559e8805f4881e458bc013178cb",
+  "xcode": "27.2 (27B52)",
+  "unsigned": true,
+  "packages": [
+    {
+      "edition": "Standard",
+      "file": "WrapPin-Standard-1.0.29-build108-unsigned.ipa",
+      "bytes": 7310602,
+      "sha256": "4e50863757114cf4a3bc01fdca99affa11b523ada76c5e62b72fdad896753748",
+      "bundle_id": "com.suversal.wrappin",
+      "archive_files_match": true,
+      "architecture": "arm64"
+    },
+    {
+      "edition": "Tunnel",
+      "file": "WrapPin-Tunnel-1.0.29-build108-unsigned.ipa",
+      "bytes": 7368615,
+      "sha256": "2b00230736444015236743df295fbc38e25e0549cca20e8975b2c8042fa5b689",
+      "bundle_id": "com.suversal.wrappin.selfsigned",
+      "archive_files_match": true,
+      "architecture": "arm64"
+    }
+  ],
+  "verification": [
+    "Debug iOS Simulator build and Release iOS archives for both Standard and Tunnel editions with Xcode 27.2 (27B52)",
+    "IPA integrity, version/build identity, extension layout, and unsigned packaging checks via scripts/package-ipa.sh",
+    "Localization check (897 zh-Hans keys covering 660 literal UI keys and 4 App Shortcuts phrases)",
+    "Saved custom route serialization & backward-compatibility checks (scripts/test-saved-custom-routes.swift)",
+    "Maintainer physical device testing of Build 108 Tunnel edition covering custom route straight/road planning, preview close, and stop-to-edit flow"
+  ],
+  "physical_device_testing": "The maintainer tested Build 108 Tunnel edition on a physical device and approved release publication. Both unsigned Build 108 IPAs were archived and verified locally with Xcode 27.2."
+}
