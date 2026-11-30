@@ -17,8 +17,10 @@ struct HomeView: View {
     @State private var isShowingSettings: Bool
     @State private var isShowingSavedPlaces = false
     @State private var customRouteDraft: CustomRouteDraft?
+    @State private var pendingCustomRouteDraftAfterStop: CustomRouteDraft?
     @State private var customRouteWaypoints: [RouteWaypoint]?
     @State private var customRouteTitle: String?
+    @State private var customRouteRoutingStyle: CustomRouteRoutingStyle = .straightLine
     @State private var shouldRefreshRealLocationWhenActive = false
     @State private var shouldClearLocationAfterRestoration = false
     @State private var isLocatingRealLocationAfterRestoration = false
@@ -160,15 +162,26 @@ struct HomeView: View {
             case .idle:
                 if oldPhase == .stopping, shouldClearLocationAfterRestoration {
                     shouldClearLocationAfterRestoration = false
+                    let reopenedDraft = pendingCustomRouteDraftAfterStop
+                    pendingCustomRouteDraftAfterStop = nil
                     walkingSimulation.reset()
                     walkingRoutePlanner.clear()
+                    customRouteWaypoints = nil
+                    customRouteTitle = nil
+                    customRouteRoutingStyle = .straightLine
                     mapModel.clearSelectedLocation()
                     shouldRefreshRealLocationWhenActive = false
-                    isLocatingRealLocationAfterRestoration = true
-                    mapModel.refreshRealLocationAfterRestoration()
+                    if let reopenedDraft {
+                        mapModel.refreshRealLocationAfterRestoration()
+                        customRouteDraft = reopenedDraft
+                    } else {
+                        isLocatingRealLocationAfterRestoration = true
+                        mapModel.refreshRealLocationAfterRestoration()
+                    }
                 }
             case .failed:
                 shouldClearLocationAfterRestoration = false
+                pendingCustomRouteDraftAfterStop = nil
             }
 
             guard oldPhase == .stopping, newPhase == .idle else { return }
@@ -233,19 +246,47 @@ struct HomeView: View {
             mapModel.showRealLocationAfterSession()
         }
         .fullScreenCover(item: $customRouteDraft) { draft in
-            CustomRouteEditor(draft: draft, locationModel: mapModel) { waypoints, coordinateMode, speed in
+            CustomRouteEditor(draft: draft, locationModel: mapModel) { waypoints, coordinateMode, speed, routingStyle, precalculatedRoutes in
                 let routeName = SavedCustomRoute.defaultName(from: waypoints)
-                let route = try walkingRoutePlanner.previewCustomRoute(
-                    coordinates: waypoints.map(\.coordinate), name: waypoints.last?.name ?? routeName)
+                let routeMode = routingStyle.roadMode ?? .walking
+                let route: SimulationRoute
+                if let precalculatedRoutes,
+                   !precalculatedRoutes.isEmpty,
+                   let endCoordinate = waypoints.last?.coordinate,
+                   let prepared = walkingRoutePlanner.previewCustomRoutes(
+                       precalculatedRoutes,
+                       destinationCoordinate: endCoordinate,
+                       name: waypoints.last?.name ?? routeName,
+                       mode: routeMode
+                   )
+                {
+                    route = prepared
+                } else {
+                    route = try walkingRoutePlanner.previewCustomRoute(
+                        coordinates: waypoints.map(\.coordinate),
+                        name: waypoints.last?.name ?? routeName,
+                        mode: routeMode
+                    )
+                }
                 customRouteWaypoints = waypoints
                 customRouteTitle = routeName
+                customRouteRoutingStyle = routingStyle
                 guard let destination = walkingRoutePlanner.destination else { return }
                 mapModel.show(destination)
                 fixedCoordinateMode = coordinateMode
-                walkingSimulation.prepare(route: route, destination: destination,
-                                          coordinateMode: coordinateMode, startName: waypoints.first?.name)
+                walkingSimulation.prepare(
+                    route: route,
+                    destination: destination,
+                    mode: routeMode,
+                    coordinateMode: coordinateMode,
+                    startName: waypoints.first?.name
+                )
                 walkingSimulation.customRouteSpeedKilometresPerHour = speed
-                mapModel.show(route)
+                if walkingRoutePlanner.routes.count > 1 {
+                    mapModel.show(walkingRoutePlanner.routes)
+                } else {
+                    mapModel.show(route)
+                }
             }
             .environment(appModel)
         }
@@ -1075,18 +1116,38 @@ struct HomeView: View {
                     walkingRoutePlanner.clear()
                     customRouteWaypoints = nil
                     customRouteTitle = nil
+                    customRouteRoutingStyle = .straightLine
                     mapModel.clearSelectedLocation()
                 },
                 onStop: {
+                    if route.isCustom {
+                        pendingCustomRouteDraftAfterStop = CustomRouteDraft(
+                            start: nil,
+                            camera: mapModel.cameraPosition,
+                            coordinates: route.mapPoints.map(\.coordinate),
+                            coordinateMode: walkingSimulation.coordinateMode,
+                            waypoints: customRouteWaypoints,
+                            speed: walkingSimulation.customRouteSpeedKilometresPerHour,
+                            routingStyle: customRouteRoutingStyle
+                        )
+                    } else {
+                        pendingCustomRouteDraftAfterStop = nil
+                    }
                     shouldClearLocationAfterRestoration = true
                     walkingSimulation.stop(using: appModel.deviceSession)
                 },
                 onDone: {
+                    let wasCustomRoute = route.isCustom
                     walkingSimulation.reset()
                     walkingRoutePlanner.clear()
                     customRouteWaypoints = nil
                     customRouteTitle = nil
-                    mapModel.show(destination)
+                    customRouteRoutingStyle = .straightLine
+                    if wasCustomRoute {
+                        mapModel.clearSelectedLocation(revertingTo: activeFixedTarget)
+                    } else {
+                        mapModel.show(destination)
+                    }
                 },
                 onEditCustomRoute: {
                     customRouteDraft = CustomRouteDraft(
@@ -1094,7 +1155,8 @@ struct HomeView: View {
                         coordinates: route.mapPoints.map(\.coordinate),
                         coordinateMode: walkingSimulation.coordinateMode,
                         waypoints: customRouteWaypoints,
-                        speed: walkingSimulation.customRouteSpeedKilometresPerHour)
+                        speed: walkingSimulation.customRouteSpeedKilometresPerHour,
+                        routingStyle: customRouteRoutingStyle)
                 },
                 isCustomRouteFavourite: currentCustomRoute.map(appModel.isFavouriteCustomRoute) ?? false,
                 onToggleCustomRouteFavourite: {
@@ -1614,30 +1676,42 @@ struct HomeView: View {
         let waypoints = customRouteWaypoints ?? route.mapPoints.map { RouteWaypoint(coordinate: $0.coordinate) }
         guard waypoints.count >= 2 else { return nil }
         let name = customRouteTitle ?? SavedCustomRoute.defaultName(from: waypoints)
+        let routedPoints: [SavedCustomRoutePoint]? = customRouteRoutingStyle.isRoadRouted
+            ? WalkingRoutePlanner.downsampleIfNeeded(
+                route.mapPoints.map(\.coordinate),
+                limit: 400
+            ).map { SavedCustomRoutePoint(latitude: $0.latitude, longitude: $0.longitude) }
+            : nil
         return SavedCustomRoute(
             name: name,
             points: waypoints.map(SavedCustomRoutePoint.init),
             coordinateMode: walkingSimulation.coordinateMode,
-            speedKilometresPerHour: walkingSimulation.customRouteSpeedKilometresPerHour
+            speedKilometresPerHour: walkingSimulation.customRouteSpeedKilometresPerHour,
+            routingStyle: customRouteRoutingStyle,
+            routedPoints: routedPoints
         )
     }
 
     private func loadSavedCustomRoute(_ savedRoute: SavedCustomRoute) {
         guard !walkingSimulation.locksDestination else { return }
         let waypoints = savedRoute.waypoints
+        let routeMode = savedRoute.routingStyle.roadMode ?? .walking
         guard let route = try? walkingRoutePlanner.previewCustomRoute(
-            coordinates: savedRoute.coordinates,
-            name: waypoints.last?.name ?? savedRoute.name
+            coordinates: savedRoute.routeCoordinates,
+            name: waypoints.last?.name ?? savedRoute.name,
+            mode: routeMode
         ), let destination = walkingRoutePlanner.destination else {
             return
         }
         customRouteWaypoints = waypoints
         customRouteTitle = savedRoute.name
+        customRouteRoutingStyle = savedRoute.routingStyle
         fixedCoordinateMode = savedRoute.coordinateMode
         mapModel.show(destination)
         walkingSimulation.prepare(
             route: route,
             destination: destination,
+            mode: routeMode,
             coordinateMode: savedRoute.coordinateMode,
             startName: waypoints.first?.name
         )

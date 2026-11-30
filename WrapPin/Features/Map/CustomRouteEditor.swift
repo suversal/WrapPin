@@ -10,6 +10,7 @@ struct CustomRouteDraft: Identifiable {
     var coordinateMode: FixedCoordinateMode = .wgs84
     var waypoints: [RouteWaypoint]? = nil
     var speed: Double = 5
+    var routingStyle: CustomRouteRoutingStyle = .straightLine
 }
 
 struct CustomRouteEditor: View {
@@ -18,6 +19,7 @@ struct CustomRouteEditor: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var points: [RouteWaypoint]
     @State private var coordinateMode: FixedCoordinateMode
+    @State private var routingStyle: CustomRouteRoutingStyle
     @State private var camera: MapCameraPosition
     @State private var isImporting = false
     @State private var importTask: Task<Void, Never>?
@@ -30,6 +32,10 @@ struct CustomRouteEditor: View {
     @State private var confirmation: Confirmation?
     @State private var undoStates: [RouteEditSnapshot] = []
     @State private var previewRoute: SimulationRoute?
+    @State private var previewRoutes: [SimulationRoute] = []
+    @State private var isCalculatingRoadRoute = false
+    @State private var roadRoutingError: String?
+    @State private var roadRoutingTask: Task<Void, Never>?
     private enum PanelStop: Int { case collapsed, medium, expanded }
     @State private var panelStop: PanelStop = .medium
     @State private var panelDrag: CGFloat = 0
@@ -46,19 +52,29 @@ struct CustomRouteEditor: View {
     private let initialPoints: [RouteWaypoint]
     private let initialSpeed: Double
     private let initialCoordinateMode: FixedCoordinateMode
-    let onPreview: ([RouteWaypoint], FixedCoordinateMode, Double) throws -> Void
+    private let initialRoutingStyle: CustomRouteRoutingStyle
+    let onPreview: ([RouteWaypoint], FixedCoordinateMode, Double, CustomRouteRoutingStyle, [SimulationRoute]?) throws -> Void
 
-    init(draft: CustomRouteDraft, locationModel: MapViewModel? = nil, onPreview: @escaping ([RouteWaypoint], FixedCoordinateMode, Double) throws -> Void) {
+    init(
+        draft: CustomRouteDraft,
+        locationModel: MapViewModel? = nil,
+        onPreview: @escaping ([RouteWaypoint], FixedCoordinateMode, Double, CustomRouteRoutingStyle, [SimulationRoute]?) throws -> Void
+    ) {
         let initialPoints = draft.waypoints ?? draft.coordinates.map { coordinates in
             coordinates.map { RouteWaypoint(coordinate: $0) }
         } ?? draft.start.map { [RouteWaypoint(target: $0)] } ?? []
         self.initialPoints = initialPoints
         initialSpeed = draft.speed
         initialCoordinateMode = draft.coordinateMode
+        initialRoutingStyle = draft.routingStyle
         _points = State(initialValue: initialPoints)
-        _previewRoute = State(initialValue: try? SimulationRoute(
-            coordinates: initialPoints.map(\.coordinate), name: ""))
+        let straightRoute = draft.routingStyle == .straightLine
+            ? (try? SimulationRoute(coordinates: initialPoints.map(\.coordinate), name: ""))
+            : nil
+        _previewRoute = State(initialValue: straightRoute)
+        _previewRoutes = State(initialValue: straightRoute.map { [$0] } ?? [])
         _coordinateMode = State(initialValue: draft.coordinateMode)
+        _routingStyle = State(initialValue: draft.routingStyle)
         let model = locationModel ?? MapViewModel(selectsFirstSearchResult: false, enablesSearchSuggestions: false)
         _locationModel = State(initialValue: model)
         if initialPoints.isEmpty, let coordinate = model.currentRealCoordinate {
@@ -73,7 +89,12 @@ struct CustomRouteEditor: View {
 
     private var coordinates: [CLLocationCoordinate2D] { points.map(\.coordinate) }
     private var route: SimulationRoute? { previewRoute }
-    private var hasChanges: Bool { points != initialPoints || coordinateMode != initialCoordinateMode || speed != initialSpeed }
+    private var hasChanges: Bool {
+        points != initialPoints
+            || coordinateMode != initialCoordinateMode
+            || speed != initialSpeed
+            || routingStyle != initialRoutingStyle
+    }
 
     var body: some View {
         GeometryReader { geometry in
@@ -174,12 +195,17 @@ struct CustomRouteEditor: View {
                                                 .font(.subheadline).frame(minHeight: 44)
                                                 .disabled(points.isEmpty || isReadingFile)
                                                 .accessibilityIdentifier("customRoute.clearAll")
+                                        } else if isCalculatingRoadRoute {
+                                            ProgressView().controlSize(.small)
                                         } else if let route {
                                             Text(route.distance.formatted(.number.precision(.fractionLength(1))) + " m")
                                                 .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                                         }
                                     }.dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                                         .padding(.horizontal, 20).padding(.bottom, 2)
+                                    routingStylePicker
+                                        .padding(.horizontal, 20)
+                                        .padding(.bottom, 4)
                                     waypointSectionList(showExpandedDetails: panelStop == .expanded)
                                     addAndPickRow
                                 }
@@ -206,6 +232,9 @@ struct CustomRouteEditor: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .onAppear {
                 mapSize = geometry.size
+                if routingStyle.isRoadRouted && points.count >= 2 {
+                    rebuildPreviewRoute()
+                }
                 if points.isEmpty { requestCurrentPosition(reportErrors: false) }
                 else { fitRoute() }
             }
@@ -223,7 +252,10 @@ struct CustomRouteEditor: View {
             .interactiveDismissDisabled(hasChanges || isReadingFile)
             .onChange(of: points) { _, _ in
                 // Rebuild the polyline only when edits change points, never on map pans.
-                previewRoute = try? SimulationRoute(coordinates: coordinates, name: "")
+                rebuildPreviewRoute()
+            }
+            .onChange(of: routingStyle) { _, _ in
+                rebuildPreviewRoute()
             }
             .fileImporter(isPresented: $isImporting,
                           allowedContentTypes: [UTType(filenameExtension: "gpx") ?? .xml, .xml],
@@ -280,7 +312,10 @@ struct CustomRouteEditor: View {
                     Text("This removes every route point. Use Undo last change to restore them.")
                 }
             }
-            .onDisappear { importTask?.cancel() }
+            .onDisappear {
+                importTask?.cancel()
+                roadRoutingTask?.cancel()
+            }
         }
     }
 
@@ -393,13 +428,19 @@ struct CustomRouteEditor: View {
                 Text("Route points").font(.subheadline.weight(.semibold))
                 Text("\(points.count)").font(.subheadline).foregroundStyle(.secondary)
                 Spacer()
-                if let route {
+                if isCalculatingRoadRoute {
+                    ProgressView().controlSize(.small)
+                } else if let route {
                     Text(route.distance.formatted(.number.precision(.fractionLength(1))) + " m")
                         .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 6)
+
+            routingStylePicker
+                .padding(.horizontal, 20)
+                .padding(.bottom, 6)
 
             waypointSectionList(showExpandedDetails: true)
             addAndPickRow
@@ -434,7 +475,11 @@ struct CustomRouteEditor: View {
                         .listRowInsets(EdgeInsets(top: 2, leading: 20, bottom: 2, trailing: 20))
                         .listRowBackground(Color.clear)
 
-                    Text("Points connect with straight lines in order. Hold the right handle to reorder.")
+                    Text(
+                        routingStyle.isRoadRouted
+                            ? String(localized: "Routes follow roads through each point in order. Hold the right handle to reorder.")
+                            : String(localized: "Points connect with straight lines in order. Hold the right handle to reorder.")
+                    )
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 8, trailing: 20))
@@ -642,20 +687,114 @@ struct CustomRouteEditor: View {
 
     private var previewAction: some View {
         Button {
-            do { try onPreview(points, coordinateMode, speed); dismiss() }
-            catch { showError(error.localizedDescription) }
+            do {
+                let precalculated = routingStyle.isRoadRouted ? previewRoutes : nil
+                try onPreview(points, coordinateMode, speed, routingStyle, precalculated)
+                dismiss()
+            } catch {
+                showError(error.localizedDescription)
+            }
         } label: {
             HStack(spacing: 8) {
-                if isReadingFile { ProgressView(); Text("Importing GPX…") }
-                else { Label("Preview Route", systemImage: "figure.walk") }
+                if isReadingFile {
+                    ProgressView()
+                    Text("Importing GPX…")
+                } else if isCalculatingRoadRoute {
+                    ProgressView()
+                    Text("Planning road route…")
+                } else {
+                    Label(
+                        "Preview Route",
+                        systemImage: routingStyle == .drivingRoads ? "car.fill" : "figure.walk"
+                    )
+                }
             }
             .frame(maxWidth: .infinity)
         }
         .wrapPinPrimaryButton()
-        .disabled(route == nil || isReadingFile)
+        .disabled(route == nil || isReadingFile || isCalculatingRoadRoute)
         .accessibilityIdentifier("customRoute.preview")
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .padding(.horizontal, 16).padding(.vertical, 8)
+    }
+
+    private var routingStylePicker: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Picker("Route style", selection: $routingStyle) {
+                ForEach(CustomRouteRoutingStyle.allCases) { style in
+                    Text(style.shortTitle).tag(style)
+                }
+            }
+            .pickerStyle(.segmented)
+            .disabled(isReadingFile)
+            .accessibilityIdentifier("customRoute.routingStyle")
+
+            if let roadRoutingError {
+                Text(roadRoutingError)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func rebuildPreviewRoute() {
+        roadRoutingTask?.cancel()
+        roadRoutingTask = nil
+        roadRoutingError = nil
+
+        guard let mode = routingStyle.roadMode else {
+            isCalculatingRoadRoute = false
+            let straight = try? SimulationRoute(coordinates: coordinates, name: "")
+            previewRoute = straight
+            previewRoutes = straight.map { [$0] } ?? []
+            return
+        }
+
+        let currentCoordinates = coordinates
+        guard currentCoordinates.count >= 2 else {
+            isCalculatingRoadRoute = false
+            previewRoute = nil
+            previewRoutes = []
+            return
+        }
+
+        if currentCoordinates.count > CustomRouteRoutingStyle.maximumRoadWaypointCount {
+            isCalculatingRoadRoute = false
+            previewRoute = nil
+            previewRoutes = []
+            roadRoutingError = CustomRoadRoutingError.tooManyWaypoints(
+                CustomRouteRoutingStyle.maximumRoadWaypointCount
+            ).localizedDescription
+            return
+        }
+
+        isCalculatingRoadRoute = true
+        roadRoutingTask = Task { @MainActor in
+            do {
+                let calculated = try await WalkingRoutePlanner.calculateCustomRoadRoutes(
+                    through: currentCoordinates,
+                    mode: mode,
+                    name: ""
+                )
+                guard !Task.isCancelled else { return }
+                previewRoutes = calculated
+                previewRoute = calculated.first
+                isCalculatingRoadRoute = false
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                previewRoutes = []
+                previewRoute = nil
+                isCalculatingRoadRoute = false
+                roadRoutingError = (error as? LocalizedError)?.errorDescription ?? (
+                    mode == .walking
+                        ? String(localized: "Walking directions are unavailable. Check Location access and your internet connection, then try again.")
+                        : String(localized: "Driving directions are unavailable. Check Location access and your internet connection, then try again.")
+                )
+            }
+        }
     }
 
     private var editorControls: some View {
@@ -914,6 +1053,7 @@ struct CustomRouteEditor: View {
         }
         rememberEdit()
         coordinateMode = .wgs84
+        routingStyle = .straightLine
         points = segment.coordinates.map { RouteWaypoint(coordinate: $0) }
         let rect = route.polyline.boundingMapRect
         camera = .rect(rect.insetBy(dx: -max(rect.width * 0.2, 300), dy: -max(rect.height * 0.2, 300)))
