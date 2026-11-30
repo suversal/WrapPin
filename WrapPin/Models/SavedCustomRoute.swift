@@ -1,6 +1,28 @@
 import CoreLocation
 import Foundation
 
+enum CustomRouteRoutingStyle: String, Codable, CaseIterable, Hashable, Identifiable, Sendable {
+    case straightLine
+    case walkingRoads
+    case drivingRoads
+
+    var id: Self { self }
+
+    var isRoadRouted: Bool {
+        self != .straightLine
+    }
+
+    var shortTitle: String {
+        switch self {
+        case .straightLine: String(localized: "Straight line")
+        case .walkingRoads: String(localized: "Walking")
+        case .drivingRoads: String(localized: "Driving")
+        }
+    }
+
+    static let maximumRoadWaypointCount = 25
+}
+
 struct SavedCustomRoutePoint: Codable, Hashable, Sendable {
     let latitude: Double
     let longitude: Double
@@ -37,6 +59,12 @@ struct SavedCustomRoute: Codable, Hashable, Identifiable, Sendable {
     let coordinateMode: FixedCoordinateMode
     let speedKilometresPerHour: Double
     let updatedAt: Date
+    let routingStyle: CustomRouteRoutingStyle
+    let routedPoints: [SavedCustomRoutePoint]?
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, points, coordinateMode, speedKilometresPerHour, updatedAt, routingStyle, routedPoints
+    }
 
     init(
         id: UUID = UUID(),
@@ -44,7 +72,9 @@ struct SavedCustomRoute: Codable, Hashable, Identifiable, Sendable {
         points: [SavedCustomRoutePoint],
         coordinateMode: FixedCoordinateMode,
         speedKilometresPerHour: Double,
-        updatedAt: Date = .now
+        updatedAt: Date = .now,
+        routingStyle: CustomRouteRoutingStyle = .straightLine,
+        routedPoints: [SavedCustomRoutePoint]? = nil
     ) {
         self.id = id
         self.name = name
@@ -54,10 +84,32 @@ struct SavedCustomRoute: Codable, Hashable, Identifiable, Sendable {
             ? min(max(speedKilometresPerHour, 0.1), 240)
             : 5
         self.updatedAt = updatedAt
+        self.routingStyle = routingStyle
+        self.routedPoints = routedPoints
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        points = try container.decode([SavedCustomRoutePoint].self, forKey: .points)
+        coordinateMode = try container.decode(FixedCoordinateMode.self, forKey: .coordinateMode)
+        let decodedSpeed = try container.decode(Double.self, forKey: .speedKilometresPerHour)
+        speedKilometresPerHour = decodedSpeed.isFinite ? min(max(decodedSpeed, 0.1), 240) : 5
+        updatedAt = try container.decode(Date.self, forKey: .updatedAt)
+        routingStyle = try container.decodeIfPresent(CustomRouteRoutingStyle.self, forKey: .routingStyle) ?? .straightLine
+        routedPoints = try container.decodeIfPresent([SavedCustomRoutePoint].self, forKey: .routedPoints)
     }
 
     var coordinates: [CLLocationCoordinate2D] {
         points.map(\.coordinate)
+    }
+
+    var routeCoordinates: [CLLocationCoordinate2D] {
+        if let routedPoints, routedPoints.count >= 2 {
+            return routedPoints.map(\.coordinate)
+        }
+        return coordinates
     }
 
     var waypoints: [RouteWaypoint] {
@@ -75,7 +127,8 @@ struct SavedCustomRoute: Codable, Hashable, Identifiable, Sendable {
                 $0.longitude
             )
         }
-        return "\(coordinateMode.rawValue)|\(pointKeys.joined(separator: ";"))"
+        let base = "\(coordinateMode.rawValue)|\(pointKeys.joined(separator: ";"))"
+        return routingStyle == .straightLine ? base : "\(base)|\(routingStyle.rawValue)"
     }
 
     func renamed(to proposedName: String) -> Self {
@@ -85,7 +138,9 @@ struct SavedCustomRoute: Codable, Hashable, Identifiable, Sendable {
             points: points,
             coordinateMode: coordinateMode,
             speedKilometresPerHour: speedKilometresPerHour,
-            updatedAt: updatedAt
+            updatedAt: updatedAt,
+            routingStyle: routingStyle,
+            routedPoints: routedPoints
         )
     }
 
@@ -96,7 +151,9 @@ struct SavedCustomRoute: Codable, Hashable, Identifiable, Sendable {
             points: points,
             coordinateMode: coordinateMode,
             speedKilometresPerHour: speedKilometresPerHour,
-            updatedAt: updatedAt
+            updatedAt: updatedAt,
+            routingStyle: routingStyle,
+            routedPoints: routedPoints
         )
     }
 

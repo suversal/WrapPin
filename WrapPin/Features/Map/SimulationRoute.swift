@@ -12,11 +12,11 @@ struct SimulationRoute {
         return (0..<polyline.pointCount).map { points[$0] }
     }
 
-    init(_ route: MKRoute) {
+    init(_ route: MKRoute, isCustom: Bool = false) {
         polyline = route.polyline
         distance = route.distance
         name = route.name
-        isCustom = false
+        self.isCustom = isCustom
     }
 
     init(coordinates: [CLLocationCoordinate2D], name: String) throws {

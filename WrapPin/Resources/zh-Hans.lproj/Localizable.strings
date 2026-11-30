@@ -948,6 +948,11 @@
 "Removes only this point" = "仅移除这个地点";
 
 "Points connect with straight lines in order. Hold the right handle to reorder." = "地点按顺序直线连接，长按右侧手柄可调整顺序。";
+"Routes follow roads through each point in order. Hold the right handle to reorder." = "路线按顺序沿道路规划经过各点，长按右侧手柄可调整顺序。";
+"Route style" = "规划方式";
+"Straight line" = "直线连接";
+"Planning road route…" = "正在规划道路…";
+"Road routing supports up to %lld waypoints. Switch to Straight line for longer tracks." = "道路规划最多支持 %lld 个路线点，更长轨迹请切换为直线连接。";
 
 "Custom route" = "自定义路线";
 

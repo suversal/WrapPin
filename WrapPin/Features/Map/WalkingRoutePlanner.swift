@@ -80,7 +80,7 @@ final class WalkingRoutePlanner {
                 return nil
             }
 
-            routes = response.routes.prefix(Self.maximumRouteCount).map(SimulationRoute.init)
+            routes = response.routes.prefix(Self.maximumRouteCount).map { SimulationRoute($0) }
             return SimulationRoute(preferredRoute)
         } catch is CancellationError {
             return nil
@@ -103,6 +103,100 @@ final class WalkingRoutePlanner {
         destination = LocationTarget(name: name, subtitle: String(localized: "Custom route destination"),
                                      latitude: end.latitude, longitude: end.longitude)
         return route
+    }
+
+    @discardableResult
+    func previewCustomRoutes(
+        _ customRoutes: [SimulationRoute],
+        destinationCoordinate: CLLocationCoordinate2D,
+        name: String,
+        mode: RouteMode = .walking
+    ) -> SimulationRoute? {
+        guard let preferred = customRoutes.first else { return nil }
+        clear()
+        routes = Array(customRoutes.prefix(Self.maximumRouteCount))
+        self.mode = mode
+        destination = LocationTarget(
+            name: name,
+            subtitle: String(localized: "Custom route destination"),
+            latitude: destinationCoordinate.latitude,
+            longitude: destinationCoordinate.longitude
+        )
+        return preferred
+    }
+
+    static func calculateCustomRoadRoutes(
+        through coordinates: [CLLocationCoordinate2D],
+        mode: RouteMode,
+        name: String
+    ) async throws -> [SimulationRoute] {
+        guard coordinates.count >= 2 else {
+            throw CustomRoadRoutingError.insufficientPoints
+        }
+        guard coordinates.count <= CustomRouteRoutingStyle.maximumRoadWaypointCount else {
+            throw CustomRoadRoutingError.tooManyWaypoints(CustomRouteRoutingStyle.maximumRoadWaypointCount)
+        }
+
+        if coordinates.count == 2 {
+            let request = MKDirections.Request()
+            request.source = MapKitCompatibility.mapItem(at: coordinates[0])
+            request.destination = MapKitCompatibility.mapItem(at: coordinates[1])
+            request.transportType = mode.transportType
+            request.requestsAlternateRoutes = true
+
+            let response = try await MKDirections(request: request).calculate()
+            guard !response.routes.isEmpty else {
+                throw CustomRoadRoutingError.noRouteFound(mode)
+            }
+            return response.routes.prefix(Self.maximumRouteCount).map {
+                SimulationRoute($0, isCustom: true)
+            }
+        }
+
+        var combined: [CLLocationCoordinate2D] = []
+        for index in 0..<(coordinates.count - 1) {
+            try Task.checkCancellation()
+            let request = MKDirections.Request()
+            request.source = MapKitCompatibility.mapItem(at: coordinates[index])
+            request.destination = MapKitCompatibility.mapItem(at: coordinates[index + 1])
+            request.transportType = mode.transportType
+            request.requestsAlternateRoutes = false
+
+            let response = try await MKDirections(request: request).calculate()
+            guard let segment = response.routes.first else {
+                throw CustomRoadRoutingError.noRouteFound(mode)
+            }
+            let points = segment.polyline.points()
+            let count = segment.polyline.pointCount
+            for i in 0..<count {
+                let coord = points[i].coordinate
+                if let last = combined.last,
+                   abs(last.latitude - coord.latitude) < 1e-7,
+                   abs(last.longitude - coord.longitude) < 1e-7 {
+                    continue
+                }
+                combined.append(coord)
+            }
+        }
+
+        let bounded = downsampleIfNeeded(combined, limit: GPXRouteParser.maximumPointCount)
+        return [try SimulationRoute(coordinates: bounded, name: name)]
+    }
+
+    static func downsampleIfNeeded(
+        _ coordinates: [CLLocationCoordinate2D],
+        limit: Int
+    ) -> [CLLocationCoordinate2D] {
+        guard coordinates.count > limit, limit >= 2 else { return coordinates }
+        var result: [CLLocationCoordinate2D] = []
+        result.reserveCapacity(limit)
+        let lastIndex = coordinates.count - 1
+        let step = Double(lastIndex) / Double(limit - 1)
+        for i in 0..<(limit - 1) {
+            result.append(coordinates[Int((Double(i) * step).rounded())])
+        }
+        result.append(coordinates[lastIndex])
+        return result
     }
 
     func clear() {
@@ -135,5 +229,40 @@ final class WalkingRoutePlanner {
         discardAlternativeRoutes()
         destination = target
         errorMessage = nil
+    }
+}
+
+enum CustomRoadRoutingError: LocalizedError {
+    case insufficientPoints
+    case tooManyWaypoints(Int)
+    case noRouteFound(RouteMode)
+
+    var errorDescription: String? {
+        switch self {
+        case .insufficientPoints:
+            String(localized: "Choose at least two different route points to preview.")
+        case .tooManyWaypoints(let limit):
+            String(
+                format: NSLocalizedString(
+                    "Road routing supports up to %lld waypoints. Switch to Straight line for longer tracks.",
+                    comment: ""
+                ),
+                limit
+            )
+        case .noRouteFound(let mode):
+            mode == .walking
+                ? String(localized: "No walking route was found for this destination.")
+                : String(localized: "No driving route was found for this destination.")
+        }
+    }
+}
+
+extension CustomRouteRoutingStyle {
+    var roadMode: RouteMode? {
+        switch self {
+        case .straightLine: nil
+        case .walkingRoads: .walking
+        case .drivingRoads: .driving
+        }
     }
 }

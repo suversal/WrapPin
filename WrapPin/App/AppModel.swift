@@ -334,7 +334,9 @@ final class AppModel {
             points: route.points,
             coordinateMode: route.coordinateMode,
             speedKilometresPerHour: route.speedKilometresPerHour,
-            updatedAt: .now
+            updatedAt: .now,
+            routingStyle: route.routingStyle,
+            routedPoints: route.routedPoints
         )
         customRouteHistory.removeAll { $0.id == entry.id || $0.contentFingerprint == fingerprint }
         customRouteHistory.insert(entry, at: 0)
