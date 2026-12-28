@@ -2,11 +2,11 @@
 
 [简体中文](Privacy.zh-CN.md)
 
-WrapPin is designed to keep sensitive location and pairing information on the iPhone.
+WrapPin stores pairing records and simulation history locally. Online features send the data described below.
 
-## Information that stays on the iPhone
+## Local storage and online services
 
-WrapPin does not send:
+WrapPin excludes the following data from usage statistics.
 
 - Coordinates, selected places or addresses.
 - Search text, favourites or location history.
@@ -22,6 +22,16 @@ The Simulate Favourite shortcut makes favourite names and place descriptions ava
 Overseas place search is optional and only appears in builds that include a Geoapify API key. When you switch the search box to **Overseas** and tap Search, the search text is sent to [Geoapify](https://www.geoapify.com/privacy-policy/) over HTTPS to find candidates; nothing is sent while typing, in domestic mode, or for pasted coordinates. Geoapify can observe connection metadata such as the requesting IP address. The request contains no coordinates, pairing data, device name or diagnostics. Recent results are cached on the iPhone for seven days and a daily search count is stored locally; neither is uploaded or included in usage statistics.
 
 When the app opens, it requests the latest public release metadata from GitHub to check for an update. The request does not include location, pairing or diagnostic data. As with any network request, GitHub can observe connection metadata such as the requesting IP address.
+
+## Elevation, track exports and Live Activities
+
+**Settings → Automatic terrain elevation** is off by default. When enabled, an active simulation requests ground height from [Open-Meteo](https://open-meteo.com/en/docs/elevation-api) over HTTPS for a target or up to 24 route samples. Coordinates rounded to five decimal places can identify places and travel patterns. The provider can see the requesting IP address. Stopping joystick movement, changing the target, reconnecting or restarting may trigger another request. Turning this off cancels pending requests and cannot retract data already sent. Copernicus DEM provides estimated ground elevation and does not account for building floors.
+
+GPX exports include the full route in the current direction, including points before a mid-route start. The system file picker saves the file to your chosen destination, which may sync with a cloud provider.
+
+Live Activities are enabled by default and can be disabled in Settings. The Lock Screen and Dynamic Island can show the method, status, progress and a stop button. The activity omits place names, addresses and coordinates.
+
+Fixed altitude, the refresh interval and the automatic stop preference are stored on this device. A fixed altitude pauses new online elevation requests in accessory mode. Picture in Picture uses the media background mode for instructions and a countdown. It shows no coordinates, records no audio and plays no silent track to keep location active. Network rule templates are local text. WrapPin only exports them on a copy or share action and does not change VPN or proxy settings. Applying the rules manually may affect other apps’ location accuracy. Remove them after testing.
 
 ## Optional background location indicator preference
 

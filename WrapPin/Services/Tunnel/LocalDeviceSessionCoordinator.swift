@@ -148,8 +148,64 @@ final class LocalDeviceSessionCoordinator: NSObject {
 
     var onPhaseChange: ((DeviceSessionPhase) -> Void)?
 
+#if os(iOS) && !targetEnvironment(simulator)
+    private var accessoryVerification: Task<Bool, Never>?
+    private(set) var accessorySession: AccessoryGPSLocationSession?
+    private(set) var lastAccessoryReport: String?
+    private(set) var lastAccessoryTimeline: [AccessoryGPSEvent] = []
+    private(set) var lastAccessoryRetries = 0
+    var accessoryReadbackReport: String? {
+        accessorySession?.readbackReport ?? lastAccessoryReport
+    }
+    var accessoryTimeline: [AccessoryGPSEvent] {
+        accessorySession?.timeline ?? lastAccessoryTimeline
+    }
+    private var accessoryTarget: LocationTarget?
+    private var accessoryCoordinates: SimulationCoordinates?
+#endif
+
+    var isWaitingForAccessoryLocation: Bool {
+#if os(iOS) && !targetEnvironment(simulator)
+        accessorySession?.waitingForLocation == true && phase != .stopping
+#else
+        false
+#endif
+    }
+
+    var canRetargetAccessory: Bool {
+#if os(iOS) && !targetEnvironment(simulator)
+        guard let accessorySession, accessorySession.canRetarget else { return false }
+        switch phase {
+        case .active, .connecting: return true
+        default: return false
+        }
+#else
+        false
+#endif
+    }
+
+    var pendingAccessoryTargetID: String? {
+#if os(iOS) && !targetEnvironment(simulator)
+        guard case .connecting = phase, accessorySession != nil else { return nil }
+        return accessoryTarget?.id
+#else
+        nil
+#endif
+    }
+
+    var accessoryStatus: String? {
+#if os(iOS) && !targetEnvironment(simulator)
+        accessorySession?.status
+#else
+        nil
+#endif
+    }
+
     var activeSimulationCoordinates: SimulationCoordinates? {
         guard case .active = phase else { return nil }
+#if os(iOS) && !targetEnvironment(simulator)
+        if accessorySession != nil { return accessoryCoordinates }
+#endif
         return pendingSession?.simulationCoordinates
     }
 
@@ -217,10 +273,159 @@ final class LocalDeviceSessionCoordinator: NSObject {
         switch phase {
         case .openingLocalDevVPN, .discovering, .connecting, .stopping:
             true
-        case .idle, .active, .failed:
-            false
+        case .idle, .failed:
+            workerIsRunning
+        case .active:
+            isReconnecting
         }
     }
+
+#if os(iOS) && !targetEnvironment(simulator)
+    func retargetAccessory(to target: LocationTarget, coordinates: SimulationCoordinates) -> Bool {
+        guard let accessorySession else { return false }
+        switch phase {
+        case .active:
+            break
+        case .connecting where accessorySession.canRetarget:
+            break
+        default:
+            return false
+        }
+        accessorySession.retarget(coordinates)
+        accessoryTarget = target
+        accessoryCoordinates = coordinates
+        connectionStage = .openingSecureSession
+        phase = .connecting
+        return true
+    }
+
+    // A submitted coordinate is a request. Only a matching system fix can advance
+    // the persisted route or publish its destination as an active fixed location.
+    func updateAccessoryRoute(
+        to target: LocationTarget, coordinates: SimulationCoordinates,
+        arriving: Bool, onConfirmed: @escaping () -> Void
+    ) -> Bool {
+        guard let accessorySession, case .active = phase, !isReconnecting else { return false }
+        if arriving { isReconnecting = true }
+        accessorySession.updateRoute(coordinates, arriving: arriving) { [weak self, weak accessorySession] in
+            guard let self, let accessorySession, self.accessorySession === accessorySession,
+                  case .active = self.phase else { return }
+            self.accessoryTarget = target
+            self.accessoryCoordinates = coordinates
+            onConfirmed()
+            self.phase = .active(target)
+        }
+        return true
+    }
+
+    func startAccessory(identity: AccessoryGPSIdentity, target: LocationTarget, coordinates: SimulationCoordinates) {
+        guard !workerIsRunning, !isBusy else { return }
+        clearPendingSession()
+        terminalFailureReported = false
+        lastFailureStage = nil
+        lastFailureDisposition = nil
+        lastFailureDetail = nil
+        lastFailureMessage = nil
+        endpointSource = nil
+        mobileDataGuidance = nil
+        isReconnecting = false
+        didConfirmLocationClear = false
+        restorationStatus = String(localized: "Not requested")
+        lastAccessoryReport = nil
+        lastAccessoryRetries = 0
+        let session = AccessoryGPSLocationSession(identity: identity, coordinates: coordinates)
+        session.prepare()
+        accessorySession = session
+        accessoryTarget = target
+        accessoryCoordinates = coordinates
+        workerIsRunning = true
+        connectionStage = .openingSecureSession
+        phase = .connecting
+
+        Task { @MainActor in
+            let result = await session.run(onActive: {
+                guard phase != .stopping else { return }
+                isReconnecting = false
+                connectionStage = .active
+                if let accessoryTarget { phase = .active(accessoryTarget) }
+            }, onRecovering: {
+                isReconnecting = true
+                connectionStage = .openingSecureSession
+            }, onRestoring: {
+                isReconnecting = false
+                connectionStage = .restoringRealLocation
+                phase = .stopping
+            })
+            // Restoration replaces the probe's current sample. Keep only
+            // non-location confirmation evidence from the failed request.
+            lastAccessoryTimeline = session.timeline
+            if result.error != nil {
+                lastAccessoryReport = session.readbackReport
+                lastAccessoryRetries = session.retryCount
+            }
+            let errorText = [result.error?.localizedDescription,
+                             result.error == nil ? nil : session.lastTimeoutIssue?.description]
+                .compactMap { $0 }.joined(separator: " ")
+            accessorySession = nil
+            accessoryTarget = nil
+            accessoryCoordinates = nil
+            workerIsRunning = false
+            isReconnecting = false
+            didConfirmLocationClear = result.restored
+            if result.mayHaveAppliedLocation {
+                restorationStatus = result.restored
+                    ? String(localized: "Real location confirmed")
+                    : String(localized: "Accessory GPS stopped; real location unverified")
+            }
+            if result.mayHaveAppliedLocation && !result.restored {
+                let message = [errorText, restorationStatus].filter { !$0.isEmpty }.joined(separator: "\n")
+                lastFailureMessage = message
+                connectionStage = .failed
+                enterFailedPhase(message, stage: .locationRestore)
+            } else if result.error != nil {
+                let message = errorText
+                lastFailureMessage = message
+                connectionStage = .failed
+                enterFailedPhase(message, stage: result.mayHaveAppliedLocation ? .locationActiveWrite : .locationService)
+            } else {
+                connectionStage = .idle
+                phase = .idle
+            }
+        }
+    }
+
+    func verifyAccessoryRestoration() async {
+        guard !workerIsRunning, !isBusy else { return }
+        terminalFailureReported = false
+        lastFailureMessage = nil
+        workerIsRunning = true
+        didConfirmLocationClear = false
+        connectionStage = .restoringRealLocation
+        phase = .stopping
+        let verification = Task { await AccessoryGPSLocationSession.confirmRestored() }
+        accessoryVerification = verification
+        let restored = await verification.value
+        accessoryVerification = nil
+        workerIsRunning = false
+        guard !verification.isCancelled else {
+            connectionStage = .idle
+            phase = .idle
+            return
+        }
+        didConfirmLocationClear = restored
+        if restored {
+            restorationStatus = String(localized: "Real location confirmed")
+            connectionStage = .idle
+            phase = .idle
+        } else {
+            let message = String(localized: "Accessory GPS stopped; real location unverified")
+            restorationStatus = message
+            lastFailureMessage = message
+            connectionStage = .failed
+            enterFailedPhase(message, stage: .locationRestore)
+        }
+    }
+#endif
 
     func start(
         pairingRecord: Data,
@@ -406,6 +611,19 @@ final class LocalDeviceSessionCoordinator: NSObject {
     }
 
     func stop() {
+#if os(iOS) && !targetEnvironment(simulator)
+        if let accessoryVerification {
+            accessoryVerification.cancel()
+            return
+        }
+        if let accessorySession {
+            isReconnecting = false
+            connectionStage = .restoringRealLocation
+            phase = .stopping
+            accessorySession.stop()
+            return
+        }
+#endif
         cancelAutomaticReconnect()
         backgroundKeepAlive.stop()
         mobileDataGuidance = nil
@@ -455,6 +673,9 @@ final class LocalDeviceSessionCoordinator: NSObject {
 
     /// Preserve the normal stop/real-location acknowledgement path before replacing credentials.
     func resetAndWait() async {
+#if os(iOS) && !targetEnvironment(simulator)
+        defer { lastAccessoryReport = nil; lastAccessoryRetries = 0 }
+#endif
         reset()
         while workerIsRunning || phase == .stopping {
             // Reset must finish cleanup even if its initiating UI task is cancelled.

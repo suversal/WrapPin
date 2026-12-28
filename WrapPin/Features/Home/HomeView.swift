@@ -7,6 +7,7 @@ struct HomeView: View {
     @Environment(ReleaseUpdateModel.self) private var releaseUpdates
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @ScaledMetric(relativeTo: .body) private var mapControlSymbolSize = 17
@@ -142,13 +143,18 @@ struct HomeView: View {
                 appModel.deviceSetupWasPresented()
             }
         }
+        .modifier(SessionMonitor(simulation: walkingSimulation))
         .onChange(of: appModel.shortcutRequest?.id, initial: true) {
             handleShortcutRequest()
+        }
+        .onChange(of: appModel.locationMethod, initial: true) {
+            mapModel.rejectsAccessoryReadbacks = appModel.locationMethod == .accessoryGPS
         }
         .onChange(of: canPickPrecisely) { _, canPick in
             if !canPick { isPreciselyPicking = false }
         }
         .onChange(of: appModel.deviceSession.phase) { oldPhase, newPhase in
+            guard !appModel.isSwitchingMethod else { return }
             walkingSimulation.handleDeviceSessionPhase(
                 newPhase,
                 deviceSession: appModel.deviceSession,
@@ -194,6 +200,11 @@ struct HomeView: View {
                 guard case .idle = appModel.deviceSession.phase else { return }
                 mapModel.showRealLocationAfterSession()
             }
+        }
+        .onChange(of: walkingSimulation.isReversed) {
+            guard walkingSimulation.completedLegs > 0, let target = walkingSimulation.destination else { return }
+            walkingRoutePlanner.retargetExistingRoute(to: target)
+            customRouteWaypoints?.reverse()
         }
         .onChange(of: walkingSimulation.distanceTravelled) { _, _ in
             guard followsSimulatedLocation,
@@ -391,6 +402,11 @@ struct HomeView: View {
                         }
                     }
 
+                    if walkingSimulation.phase == .idle, walkingSimulation.startFraction > 0,
+                       let start = walkingSimulation.coordinate(at: walkingSimulation.initialDistance) {
+                        Marker(String(localized: "Start position"), systemImage: "flag.fill", coordinate: start)
+                            .tint(.green)
+                    }
                     if let coordinate = walkingSimulation.currentCoordinate {
                         Annotation(String(localized: "Simulated route location"), coordinate: coordinate) {
                             simulatedLocationGlyph(
@@ -784,12 +800,17 @@ struct HomeView: View {
         VStack(spacing: 10) {
             HStack {
                 Button {
-                    isShowingDeviceSetup = true
+                    if appModel.locationMethod == .accessoryGPS {
+                        isShowingSettings = true
+                    } else {
+                        isShowingDeviceSetup = true
+                    }
                 } label: {
-                    ConnectionBadge(state: appModel.connectionState)
+                    ConnectionBadge(state: appModel.deviceSession.isReconnecting || appModel.deviceSession.isWaitingForAccessoryLocation
+                        ? .connecting : appModel.connectionState)
                 }
                 .wrapPinGlassButtonStyle(pressedScale: 0.96)
-                .accessibilityHint("Opens device pairing setup")
+                .accessibilityHint(Text(appModel.locationMethod == .accessoryGPS ? "Opens location method settings" : "Opens device pairing setup"))
 
                 Spacer()
 
@@ -934,6 +955,7 @@ struct HomeView: View {
 
     private var showsBackgroundWarning: Bool {
         guard case .active = appModel.deviceSession.phase else { return false }
+        guard appModel.locationMethod == .developer else { return false }
         return !appModel.deviceSession.backgroundKeepAlive.started
             && appModel.deviceSession.backgroundKeepAlive.status != .awaitingAuthorization
     }
@@ -958,7 +980,11 @@ struct HomeView: View {
     }
 
     private var mapControls: some View {
-        HStack {
+        HStack(alignment: .bottom) {
+            if activeFixedTarget != nil, walkingRoutePlanner.route == nil, !isPreciselyPicking,
+               !isShowingSettings, !isShowingSavedPlaces, !isShowingDeviceSetup, !isSearchingForLocation {
+                JoystickView(map: mapModel)
+            }
             Spacer()
 
             LiquidGlassContainer(spacing: 10) {
@@ -1240,6 +1266,7 @@ struct HomeView: View {
                     shouldClearLocationAfterRestoration = true
                     appModel.stopLocationSession()
                 },
+                realCoordinate: mapModel.currentRealCoordinate,
                 onDockContentHeightChanged: onDockContentHeightChanged
             )
         }
@@ -1334,7 +1361,7 @@ struct HomeView: View {
                 Spacer()
                 SessionRecoveryView(
                     recovery: recovery,
-                    isPaired: isPaired,
+                    isPaired: appModel.isReady(for: recovery.locationMethod ?? .developer),
                     isResuming: isPreparingRecoveredWalk || appModel.isStartingLocationSession,
                     isRestoring: appModel.isRestoringInterruptedSession,
                     errorMessage: recoveredWalkError ?? appModel.interruptedSessionError,
@@ -1370,10 +1397,101 @@ struct HomeView: View {
             .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
             .zIndex(9)
         }
+
+#if os(iOS) && !targetEnvironment(simulator)
+        if let session = appModel.deviceSession.accessorySession,
+           appModel.deviceSession.isWaitingForAccessoryLocation || session.refreshingServices,
+           session.guidanceVisible || session.refreshingServices || appModel.deviceSession.phase == .connecting {
+            VStack {
+                if session.guidanceVisible || session.refreshingServices {
+                    VStack(alignment: .leading, spacing: 10) {
+                        if let retryAt = session.retryAt {
+                            HStack {
+                                Image(systemName: "arrow.triangle.2.circlepath")
+                                    .foregroundStyle(.orange)
+                                Text("Reconnecting Accessory GPS")
+                                Text(retryAt, style: .timer).monospacedDigit()
+                            }.font(.headline)
+                        } else if session.refreshingServices {
+                            Label(session.stageHeadline, systemImage: "arrow.clockwise.circle.fill")
+                                .font(.headline)
+                                .foregroundStyle(.orange)
+                        } else {
+                            Label(session.stageHeadline, systemImage: "exclamationmark.triangle.fill")
+                                .font(.headline)
+                                .foregroundStyle(.orange)
+                        }
+                        if appModel.deviceSession.isReconnecting && appModel.isRunningRouteSession {
+                            Text("Route paused until iOS confirms Accessory GPS again.")
+                                .font(.subheadline)
+                        }
+                        if session.canRefreshServices || session.canQuickRefreshServices || session.refreshingServices {
+                            LocationRefreshGuide(session: session, stop: appModel.stopLocationSession)
+                        } else {
+                            if let diagnosis = session.friendlyDiagnosis {
+                                Text(diagnosis)
+                                    .font(.subheadline)
+                            }
+                            HStack(spacing: 8) {
+                                Button("Cancel", action: appModel.stopLocationSession)
+                                    .buttonStyle(.bordered)
+                            }
+                        }
+                    }
+                    .padding(16)
+                    .frame(maxWidth: 450, alignment: .leading)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 20)
+                            .strokeBorder(Color.orange.opacity(0.35), lineWidth: 1)
+                    )
+                } else {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 10) {
+                            ProgressView().controlSize(.small)
+                            Text(session.stageHeadline)
+                                .font(.subheadline.weight(.medium))
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                            if session.canQuickRefreshServices {
+                                Button("Refresh GPS") {
+                                    session.beginServicesRefresh()
+                                }
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(Color.orange.opacity(0.16), in: Capsule())
+                                .foregroundStyle(.orange)
+                            }
+                            Button("Cancel", action: appModel.stopLocationSession)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                        if let diagnosis = session.friendlyDiagnosis {
+                            Text(diagnosis)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .frame(maxWidth: 450, alignment: .leading)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
+                }
+                Spacer()
+            }
+            .padding(.top, 64)
+            .padding(.horizontal, 16)
+            .padding(.leading, leadingInset)
+            .zIndex(11)
+        }
+#endif
     }
 
     private var needsPairingPrompt: Bool {
-        switch appModel.pairingStatus {
+        guard appModel.locationMethod == .developer else { return false }
+        return switch appModel.pairingStatus {
         case .notPaired, .failed:
             true
         case .checking, .importing, .paired:
@@ -1386,10 +1504,7 @@ struct HomeView: View {
     }
 
     private var isPaired: Bool {
-        if case .paired = appModel.pairingStatus {
-            return true
-        }
-        return false
+        appModel.locationMethodIsReady
     }
 
     private var shouldShowRealLocation: Bool {
@@ -1586,6 +1701,7 @@ struct HomeView: View {
     }
 
     private func resumeInterruptedSession(_ recovery: SessionRecoveryRecord) {
+        appModel.setLocationMethod(recovery.locationMethod ?? .developer)
         recoveredWalkError = nil
         customRouteWaypoints = nil
 
@@ -1673,12 +1789,12 @@ struct HomeView: View {
 
     private func currentSavedCustomRoute() -> SavedCustomRoute? {
         guard let route = walkingRoutePlanner.route, route.isCustom else { return nil }
-        let waypoints = customRouteWaypoints ?? route.mapPoints.map { RouteWaypoint(coordinate: $0.coordinate) }
+        let waypoints = customRouteWaypoints ?? walkingSimulation.routeCoordinates.map { RouteWaypoint(coordinate: $0) }
         guard waypoints.count >= 2 else { return nil }
         let name = customRouteTitle ?? SavedCustomRoute.defaultName(from: waypoints)
         let routedPoints: [SavedCustomRoutePoint]? = customRouteRoutingStyle.isRoadRouted
             ? WalkingRoutePlanner.downsampleIfNeeded(
-                route.mapPoints.map(\.coordinate),
+                walkingSimulation.routeCoordinates,
                 limit: 400
             ).map { SavedCustomRoutePoint(latitude: $0.latitude, longitude: $0.longitude) }
             : nil

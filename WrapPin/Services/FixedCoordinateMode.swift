@@ -19,10 +19,71 @@ enum FixedCoordinateMode: String, CaseIterable, Codable, Sendable {
     case wgs84
 
     static func recommended(for target: LocationTarget) -> Self {
-        // Recommendation only: the user can switch modes for any selected point.
-        // This broad mainland envelope is not used to restrict conversion.
-        (18.0...54.0).contains(target.latitude)
-            && (73.0...135.0).contains(target.longitude) ? .gcj02 : .wgs84
+        guard target.coordinatesAreWGS84 != true else { return .wgs84 }
+        return MainlandCoordinateBoundary.contains(latitude: target.latitude, longitude: target.longitude) ? .gcj02 : .wgs84
+    }
+}
+
+private enum MainlandCoordinateBoundary {
+    private struct Polygon {
+        let rings: [[[Double]]]
+        let latitudeRange: ClosedRange<Double>
+        let longitudeRange: ClosedRange<Double>
+
+        init?(rings: [[[Double]]]) {
+            guard let outer = rings.first, let first = outer.first else { return nil }
+            var bottom = first[1], top = first[1], left = first[0], right = first[0]
+            for point in outer {
+                bottom = min(bottom, point[1])
+                top = max(top, point[1])
+                left = min(left, point[0])
+                right = max(right, point[0])
+            }
+            self.rings = rings
+            latitudeRange = bottom...top
+            longitudeRange = left...right
+        }
+
+        func contains(latitude: Double, longitude: Double) -> Bool {
+            guard latitudeRange.contains(latitude), longitudeRange.contains(longitude),
+                  let outer = rings.first,
+                  Self.isInside(outer, latitude: latitude, longitude: longitude) else { return false }
+            return !rings.dropFirst().contains { Self.isInside($0, latitude: latitude, longitude: longitude) }
+        }
+
+        private static func isInside(_ ring: [[Double]], latitude: Double, longitude: Double) -> Bool {
+            guard var previous = ring.last else { return false }
+            var inside = false
+            for point in ring {
+                if (point[1] > latitude) != (previous[1] > latitude) {
+                    let crossing = point[0] + (previous[0] - point[0]) *
+                        (latitude - point[1]) / (previous[1] - point[1])
+                    if longitude < crossing { inside.toggle() }
+                }
+                previous = point
+            }
+            return inside
+        }
+    }
+
+    // Natural Earth v5.1.2, 1:10m Admin 0 countries, record ADM0_A3=CHN.
+    // Public domain: https://www.naturalearthdata.com/about/terms-of-use/
+    private static let polygons: [Polygon] = {
+        var resource = Bundle.main.url(forResource: "GCJ02MainlandBoundary", withExtension: "json")
+#if os(macOS)
+        if resource == nil {
+            resource = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+                .appending(path: "WrapPin/Resources/GCJ02MainlandBoundary.json")
+        }
+#endif
+        guard let resource, let data = try? Data(contentsOf: resource),
+              let records = try? JSONDecoder().decode([[[[Double]]]].self, from: data),
+              records.allSatisfy({ $0.allSatisfy({ $0.allSatisfy({ $0.count == 2 }) }) }) else { return [] }
+        return records.compactMap(Polygon.init(rings:))
+    }()
+
+    static func contains(latitude: Double, longitude: Double) -> Bool {
+        polygons.contains { $0.contains(latitude: latitude, longitude: longitude) }
     }
 }
 

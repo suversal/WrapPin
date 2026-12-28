@@ -69,6 +69,7 @@ production = '\n'.join((root / path).read_text() for path in [
     'WrapPin/Models/LocationTarget.swift',
     'WrapPin/Services/FixedCoordinateMode.swift',
     'WrapPin/Models/SessionRecoveryRecord.swift',
+    'WrapPin/Models/LocationMethod.swift',
 ])
 with tempfile.TemporaryDirectory(prefix='wrappin-custom-recovery-') as directory:
     directory = Path(directory)

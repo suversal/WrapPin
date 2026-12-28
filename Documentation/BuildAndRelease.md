@@ -27,7 +27,7 @@ Both values, and the build timestamp, are stored once in `Configuration/Version.
 - `CURRENT_PROJECT_VERSION`
 - `WRAPPIN_BUILD_TIMESTAMP`
 
-The Standard app, the Tunnel app and the Packet Tunnel extension all read that file. Do not set these values again in a target's build settings; the extension must always match the app that embeds it.
+Both apps, both Live Activity extensions and the Packet Tunnel extension read that file. Do not set these values again in a target's build settings; the extension must always match the app that embeds it.
 
 ## Build in Xcode
 
@@ -70,6 +70,8 @@ Then select **Any iOS Device (arm64)** and choose **Product → Archive**. Xcode
 ## IPA and SideStore
 
 Both editions are released from the same commit and attached to the same GitHub Release. **WrapPin Standard** is the SideStore package and contains no tunnel code. **WrapPin Tunnel** embeds `WrapPinTunnel.appex` and needs signing profiles for both the app and extension with Packet Tunnel permission. See [BuiltInTunnelResearch.zh-CN.md](BuiltInTunnelResearch.zh-CN.md) for the signing and device test sequence.
+
+Each edition embeds a WidgetKit extension for Live Activities. Standard includes `WrapPinLive.appex` and Tunnel includes `WrapPinTunnelLive.appex`. Each widget uses its parent app identifier followed by `.live`. Include matching signing profiles and retain the widgets when re-signing to test Lock Screen and Dynamic Island features. Standard still excludes Packet Tunnel. Tunnel requires both the widget and its separate `.tunnel` profile.
 
 Run `scripts/package-ipa.sh all` to package both editions. For each one it creates a Release archive with `CODE_SIGNING_ALLOWED=NO`, checks the app and extension identities, packages `Products/Applications/*.app` under `Payload/` with `ditto`, prints the SHA-256 and refuses to overwrite an existing build number; `standard` and `tunnel` package one edition. The tunnel edition's distinct bundle ID and `wrappintunnel://` return scheme prevent it from replacing or receiving callbacks meant for the standard edition. It has separate app storage and pairing state. To sign it, the paid team needs matching profiles for both `WRAPPIN_TUNNEL_BUNDLE_IDENTIFIER` and that ID plus `.tunnel`.
 

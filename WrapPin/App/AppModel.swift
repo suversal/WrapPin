@@ -1,10 +1,33 @@
 import AppIntents
+import CoreLocation
 import Foundation
 import Observation
 
 @MainActor
 @Observable
 final class AppModel {
+    let terrain = TerrainController()
+    var fixedAltitude: Int? {
+        didSet {
+            preferences.set(fixedAltitude, forKey: "simulation.fixedAltitude")
+            terrain.refresh(self)
+        }
+    }
+    var terrainEnabled: Bool {
+        didSet {
+            preferences.set(terrainEnabled, forKey: "simulation.terrain")
+            terrain.refresh(self)
+        }
+    }
+    let liveStatus = SimulationLiveStatus()
+    @ObservationIgnored weak var routeController: WalkingSimulationController?
+    var liveEnabled: Bool {
+        didSet {
+            preferences.set(liveEnabled, forKey: "simulation.live")
+            liveStatus.refresh(self)
+        }
+    }
+
     private static let onboardingKey = "hasCompletedOnboarding"
     private static let favouritesKey = "favouriteLocations"
     private static let favouriteCustomRoutesKey = "favouriteCustomRoutes"
@@ -18,6 +41,7 @@ final class AppModel {
     private static let appearanceKey = "appAppearance"
     private static let mapDisplayStyleKey = "mapDisplayStyle"
     private static let tunnelHandoffAppKey = "tunnelHandoffApp"
+    private static let locationMethodKey = "locationMethod"
     private static let usesBuiltInTunnelKey = "usesBuiltInTunnel"
     private static let activeSessionRecoveryKey = "activeSessionRecovery"
     private static let anonymousUsageStatisticsKey = "sharesAnonymousUsageStatistics"
@@ -40,6 +64,8 @@ final class AppModel {
     private(set) var appearance: AppAppearance
     private(set) var mapDisplayStyle: MapDisplayStyle
     private(set) var tunnelHandoffApp: TunnelHandoffApp
+    private(set) var locationMethod: LocationMethod
+    private(set) var hasAccessoryGPSCredentials = false
     private(set) var usesBuiltInTunnel: Bool
     private(set) var sharesAnonymousUsageStatistics: Bool
     private(set) var reducesBackgroundLocationIndicator: Bool
@@ -62,6 +88,22 @@ final class AppModel {
 
     var isRunningRouteSession: Bool {
         activeSessionRecovery?.isRoute == true
+    }
+
+    var locationMethodIsReady: Bool { isReady(for: locationMethod) }
+
+    func isReady(for method: LocationMethod) -> Bool {
+        if method == .accessoryGPS { return hasAccessoryGPSCredentials && LocationMethod.supportsAccessoryGPS }
+        if case .paired = pairingStatus { return true }
+        return false
+    }
+
+    var canChangeLocationMethod: Bool {
+        guard !isSwitchingMethod, !isResettingPairing, !deviceSession.isBusy, !isStartingLocationSession, !isRestoringInterruptedSession else { return false }
+        switch deviceSession.phase {
+        case .idle, .failed: return true
+        case .openingLocalDevVPN, .discovering, .connecting, .active, .stopping: return false
+        }
     }
 
     var activeFixedCoordinateMode: FixedCoordinateMode? {
@@ -101,6 +143,14 @@ final class AppModel {
         self.deviceSession = LocalDeviceSessionCoordinator()
         self.usageAnalytics = UsageAnalyticsService(preferences: preferences)
         self.preferences = preferences
+        if let height = preferences.object(forKey: "simulation.fixedAltitude") as? Int, (-500...9000).contains(height) {
+            self.fixedAltitude = height
+        }
+        self.terrainEnabled = preferences.bool(forKey: "simulation.terrain")
+        self.liveEnabled = preferences.object(forKey: "simulation.live") as? Bool ?? true
+        self.locationMethod = LocationMethod.supportsAccessoryGPS
+            ? LocationMethod(rawValue: preferences.string(forKey: Self.locationMethodKey) ?? "") ?? .developer
+            : .developer
         let hasCompletedOnboarding = preferences.bool(forKey: Self.onboardingKey)
         self.hasCompletedOnboarding = hasCompletedOnboarding
         self.favouriteLocations = Self.locations(forKey: Self.favouritesKey, in: preferences)
@@ -133,6 +183,10 @@ final class AppModel {
         self.deviceSession.backgroundKeepAlive.restoreIndicatorPreference(
             self.reducesBackgroundLocationIndicator
         )
+#if os(iOS)
+        self.hasAccessoryGPSCredentials = (try? AccessoryGPSCredentials.stored()?.identity()) != nil
+#endif
+        if locationMethod == .accessoryGPS && locationMethodIsReady { connectionState = .ready }
 
         onDevicePairing.onFailure = { [weak self] stage in
             guard let self else { return }
@@ -323,6 +377,61 @@ final class AppModel {
         preferences.removeObject(forKey: Self.favouriteCustomRoutesKey)
     }
 
+    func exportLibraryBackupData() throws -> Data {
+        let backup = WrapPinLibraryBackup(
+            favourites: favouriteLocations,
+            favouriteCustomRoutes: favouriteCustomRoutes
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        return try encoder.encode(backup)
+    }
+
+    @discardableResult
+    func importLibraryBackup(_ data: Data) throws -> LibraryBackupImportSummary {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let backup = try decoder.decode(WrapPinLibraryBackup.self, from: data)
+
+        var existingPlaceIDs = Set(favouriteLocations.map(\.id))
+        var addedPlaces = 0
+        var skippedPlaces = 0
+        for place in backup.favourites {
+            if existingPlaceIDs.insert(place.id).inserted {
+                favouriteLocations.append(place)
+                addedPlaces += 1
+            } else {
+                skippedPlaces += 1
+            }
+        }
+        if addedPlaces > 0 {
+            save(favouriteLocations, forKey: Self.favouritesKey)
+        }
+
+        var existingRouteFingerprints = Set(favouriteCustomRoutes.map(\.contentFingerprint))
+        var addedRoutes = 0
+        var skippedRoutes = 0
+        for route in backup.favouriteCustomRoutes where route.points.count >= 2 {
+            if existingRouteFingerprints.insert(route.contentFingerprint).inserted {
+                favouriteCustomRoutes.append(route)
+                addedRoutes += 1
+            } else {
+                skippedRoutes += 1
+            }
+        }
+        if addedRoutes > 0 {
+            save(favouriteCustomRoutes, forKey: Self.favouriteCustomRoutesKey)
+        }
+
+        return LibraryBackupImportSummary(
+            addedPlaces: addedPlaces,
+            skippedPlaces: skippedPlaces,
+            addedRoutes: addedRoutes,
+            skippedRoutes: skippedRoutes
+        )
+    }
+
     func recordCustomRouteHistory(_ route: SavedCustomRoute) {
         guard route.points.count >= 2 else { return }
         let fingerprint = route.contentFingerprint
@@ -426,7 +535,7 @@ final class AppModel {
             forKey: Self.anonymousUsageStatisticsKey
         )
         preferences.set(true, forKey: Self.onboardingKey)
-        shouldPresentDeviceSetup = true
+        shouldPresentDeviceSetup = locationMethod == .developer
         hasCompletedOnboarding = true
         usageAnalytics.record(
             .onboardingCompleted,
@@ -438,6 +547,133 @@ final class AppModel {
     func deviceSetupWasPresented() {
         shouldPresentDeviceSetup = false
     }
+
+    private(set) var isSwitchingMethod = false
+    private(set) var switchError: String?
+    private var switchCancelled = false
+
+    var alternateMethod: LocationMethod { locationMethod == .developer ? .accessoryGPS : .developer }
+
+    var canSwitchSession: Bool {
+        guard case .active = deviceSession.phase, activeSessionRecovery != nil,
+              !isSwitchingMethod, !isResettingPairing, !deviceSession.isBusy,
+              !isStartingLocationSession, !isRestoringInterruptedSession, isReady(for: alternateMethod)
+        else { return false }
+        if isRunningRouteSession {
+            return routeController?.phase == .walking || routeController?.phase == .paused
+        }
+        return routeController?.phase != .walking && routeController?.phase != .paused
+    }
+
+    func switchActiveMethod() async {
+        guard canSwitchSession, let sessionStart = activeSessionRecovery?.startedAt else { return }
+        switchError = nil
+        let next = alternateMethod
+#if os(iOS) && !targetEnvironment(simulator)
+        if next == .accessoryGPS {
+            let manager = CLLocationManager()
+            guard [.authorizedAlways, .authorizedWhenInUse].contains(manager.authorizationStatus),
+                  manager.accuracyAuthorization == .fullAccuracy else {
+                switchError = String(localized: "Allow precise location before switching to Accessory GPS.")
+                return
+            }
+            guard (try? AccessoryGPSCredentials.stored()?.identity()) != nil else {
+                switchError = String(localized: "Check the saved MFi credentials before switching.")
+                return
+            }
+        }
+#endif
+        if next == .developer, (try? await pairingService.pairingRecordData()) == nil {
+            switchError = String(localized: "The saved pairing record is unavailable. Pair this iPhone again.")
+            return
+        }
+        guard !Task.isCancelled, canSwitchSession, next == alternateMethod,
+              let recovery = activeSessionRecovery, sessionStart == recovery.startedAt,
+              case .active(let point) = deviceSession.phase else { return }
+        isSwitchingMethod = true
+        switchCancelled = false
+        let controller = routeController
+        if recovery.isRoute { controller?.prepareForSwitch() }
+        defer {
+            isSwitchingMethod = false
+            if let switchError {
+                controller?.handleDeviceSessionPhase(.failed(switchError), deviceSession: deviceSession, appModel: self)
+            } else if case .active = deviceSession.phase {
+                controller?.handleDeviceSessionPhase(deviceSession.phase, deviceSession: deviceSession, appModel: self)
+            }
+        }
+        deviceSession.stop()
+        let deadline = ContinuousClock.now + .seconds(60)
+        while deviceSession.phase == .stopping, ContinuousClock.now < deadline, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        guard !switchCancelled, !Task.isCancelled, case .idle = deviceSession.phase,
+              deviceSession.didConfirmLocationClear, !deviceSession.isBusy,
+              interruptedSession == nil, isReady(for: next) else {
+            switchError = String(localized: "Switch interrupted. No second location session was started.")
+            return
+        }
+        locationMethod = next
+        preferences.set(next.rawValue, forKey: Self.locationMethodKey)
+        let selection = recovery.destination ?? point
+        await startLocationSession(at: point, selectedTarget: selection, historyTarget: selection,
+                                   recovery: recovery, switching: true)
+        switch deviceSession.phase {
+        case .failed(let message): switchError = message
+        case .idle, .stopping:
+            switchError = String(localized: "The previous session stopped. The new session could not start.")
+        default: break
+        }
+    }
+
+    func setLocationMethod(_ method: LocationMethod) {
+        guard canChangeLocationMethod, method != .accessoryGPS || LocationMethod.supportsAccessoryGPS else { return }
+        switchError = nil
+        locationMethod = method
+        preferences.set(method.rawValue, forKey: Self.locationMethodKey)
+        connectionState = locationMethodIsReady ? .ready : .notConfigured
+    }
+
+#if os(iOS)
+    func importAccessoryGPSCredentials(certificate: URL, privateKey: URL) throws {
+        guard canChangeLocationMethod else { throw AccessoryGPSError.credentialChangeBusy }
+        let credentials = try AccessoryGPSCredentials.load(certificate: certificate, privateKey: privateKey)
+        try credentials.save()
+        hasAccessoryGPSCredentials = true
+        if locationMethod == .accessoryGPS { connectionState = .ready }
+    }
+
+    func removeAccessoryGPSCredentials() throws {
+        guard canChangeLocationMethod else { throw AccessoryGPSError.credentialChangeBusy }
+        try AccessoryGPSCredentials.remove()
+        hasAccessoryGPSCredentials = false
+        if locationMethod == .accessoryGPS { connectionState = .notConfigured }
+    }
+
+    func prepareProvisionedAccessoryGPS() {
+        // Xcode provisioning for the owner's independently signed install.
+        guard Bundle.main.bundleIdentifier == "com.suversal.wrappin.accessoryprobe" else { return }
+        let folder = URL.documentsDirectory.appending(path: "AccessoryGPS", directoryHint: .isDirectory)
+        let certificate = folder.appending(path: "certificate.p7b")
+        let privateKey = folder.appending(path: "identity.pk8")
+        guard FileManager.default.fileExists(atPath: certificate.path),
+              FileManager.default.fileExists(atPath: privateKey.path) else { return }
+        do {
+            try importAccessoryGPSCredentials(certificate: certificate, privateKey: privateKey)
+            // Only the dedicated provisioning inbox is cleaned after verified storage.
+            try FileManager.default.removeItem(at: privateKey)
+            try FileManager.default.removeItem(at: certificate)
+            setLocationMethod(.accessoryGPS)
+            if !hasCompletedOnboarding {
+                preferences.set(true, forKey: Self.onboardingKey)
+                hasCompletedOnboarding = true
+            }
+            shouldPresentDeviceSetup = false
+        } catch {
+            connectionState = .failed(message: error.localizedDescription)
+        }
+    }
+#endif
 
     private(set) var isResettingPairing = false
     private var pairingRevision = 0
@@ -459,6 +695,7 @@ final class AppModel {
     }
 
     func resetApp() async throws {
+        switchCancelled = true
         guard !isResettingPairing else { return }
         isResettingPairing = true
         pairingRevision += 1
@@ -468,6 +705,9 @@ final class AppModel {
         await waitForPairingImports()
         await deviceSession.resetAndWait()
         try await pairingService.removeRecord()
+#if os(iOS)
+        try AccessoryGPSCredentials.remove()
+#endif
 
         if let bundleIdentifier = Bundle.main.bundleIdentifier {
             preferences.removePersistentDomain(forName: bundleIdentifier)
@@ -475,6 +715,13 @@ final class AppModel {
             preferences.removeObject(forKey: Self.onboardingKey)
         }
 
+        terrainEnabled = false
+        fixedAltitude = nil
+        preferences.removeObject(forKey: "simulation.refreshSeconds")
+        preferences.removeObject(forKey: "simulation.refreshGuide")
+        preferences.removeObject(forKey: "simulation.durationMinutes")
+        liveEnabled = true
+        switchError = nil
         selectedTarget = nil
         favouriteLocations = []
         favouriteCustomRoutes = []
@@ -487,6 +734,8 @@ final class AppModel {
         appearance = .automatic
         mapDisplayStyle = .standard
         tunnelHandoffApp = .localDevVPN
+        locationMethod = .developer
+        hasAccessoryGPSCredentials = false
         deviceSession.tunnelHandoffApp = .localDevVPN
         usesBuiltInTunnel = BuildEdition.supportsBuiltInTunnel
         deviceSession.usesBuiltInTunnel = BuildEdition.supportsBuiltInTunnel
@@ -518,17 +767,14 @@ final class AppModel {
             guard revision == pairingRevision else { return }
             if let summary {
                 pairingStatus = .paired(summary)
-                if deviceSession.phase == .idle {
-                    connectionState = .ready
-                }
             } else {
                 pairingStatus = .notPaired
-                connectionState = .notConfigured
             }
+            if deviceSession.phase == .idle { connectionState = locationMethodIsReady ? .ready : .notConfigured }
         } catch {
             guard revision == pairingRevision else { return }
             pairingStatus = .failed(message: error.localizedDescription)
-            connectionState = .failed(message: error.localizedDescription)
+            if locationMethod == .developer { connectionState = .failed(message: error.localizedDescription) }
             usageAnalytics.record(.pairingFailed, enabled: sharesAnonymousUsageStatistics)
             usageAnalytics.recordFailure(.pairingRead, context: .pairing, enabled: sharesAnonymousUsageStatistics)
         }
@@ -578,7 +824,7 @@ final class AppModel {
     }
 
     var isChangingPairingUnavailable: Bool {
-        isResettingPairing || pairingStatus == .checking || pairingStatus == .importing
+        isSwitchingMethod || isResettingPairing || pairingStatus == .checking || pairingStatus == .importing
             || onDevicePairing.isRunning || deviceSession.isBusy
             || connectionState == .active || isStartingLocationSession || isRestoringInterruptedSession
     }
@@ -627,19 +873,36 @@ final class AppModel {
         mode: RouteMode,
         coordinateMode: FixedCoordinateMode,
         speedMetresPerSecond: Double,
-        customRoutePoints: [SavedRoutePoint]? = nil
+        customRoutePoints: [SavedRoutePoint]? = nil,
+        nextPointIndex: Int = 1
     ) async {
         var record = SessionRecoveryRecord.route(
             from: initialTarget, to: destination, mode: mode,
             coordinateMode: coordinateMode, speedMetresPerSecond: speedMetresPerSecond)
         record.customRoutePoints = customRoutePoints
-        record.nextCustomRoutePointIndex = customRoutePoints == nil ? nil : 1
+        record.nextCustomRoutePointIndex = customRoutePoints == nil ? nil : nextPointIndex
         await startLocationSession(
             at: initialTarget,
             selectedTarget: destination,
             historyTarget: destination,
             recovery: record
         )
+    }
+
+    func beginRepeatedLeg(from start: LocationTarget, to destination: LocationTarget, mode: RouteMode,
+                          coordinateMode: FixedCoordinateMode, speed: Double, points: [SavedRoutePoint]?) {
+        guard case .active = deviceSession.phase else { return }
+        var recovery = SessionRecoveryRecord.route(from: start, to: destination, mode: mode,
+            coordinateMode: coordinateMode, speedMetresPerSecond: speed)
+        recovery.locationMethod = locationMethod
+        recovery.customRoutePoints = points
+        recovery.nextCustomRoutePointIndex = points == nil ? nil : 1
+        activeSessionRecovery = recovery
+        lastRecoverySaveDate = nil
+        selectedTarget = destination
+        persistActiveSessionRecovery(at: start)
+        terrain.refresh(self)
+        liveStatus.refresh(self)
     }
 
     func recordCustomRouteProgress(nextPointIndex: Int, at target: LocationTarget) {
@@ -652,25 +915,31 @@ final class AppModel {
         at deviceTarget: LocationTarget,
         selectedTarget: LocationTarget,
         historyTarget: LocationTarget,
-        recovery: SessionRecoveryRecord
+        recovery: SessionRecoveryRecord,
+        switching: Bool = false
     ) async {
-        guard !isStartingLocationSession, !isRestoringInterruptedSession, !deviceSession.isBusy else { return }
+        let allowHotRetarget = locationMethod == .accessoryGPS && deviceSession.canRetargetAccessory && !switching
+        guard switching == isSwitchingMethod, !isRestoringInterruptedSession,
+              allowHotRetarget || (!isStartingLocationSession && !deviceSession.isBusy) else { return }
         guard !isResettingPairing else { return }
-        guard case .paired = pairingStatus else {
+        guard locationMethodIsReady else {
             connectionState = .notConfigured
             return
         }
 
         // Establish the background request before even the async Keychain read;
         // the user can switch away while that read or the tunnel setup is pending.
-        deviceSession.backgroundKeepAlive.start()
+        if locationMethod == .developer { deviceSession.backgroundKeepAlive.start() }
         self.selectedTarget = selectedTarget
         interruptedSessionError = nil
+        var recovery = recovery
+        recovery.locationMethod = locationMethod
         pendingSessionRecovery = recovery
         isStartingLocationSession = true
         let startIdentifier = UUID()
         pendingLocationStartIdentifier = startIdentifier
-        if recovery.customRoutePoints == nil {
+        if !switching { switchError = nil }
+        if !switching, recovery.customRoutePoints == nil {
             addToHistory(historyTarget)
         }
         if let mode = recovery.fixedCoordinateMode {
@@ -682,6 +951,13 @@ final class AppModel {
             mode: recovery.fixedCoordinateMode
                 ?? FixedCoordinateMode.recommended(for: deviceTarget)
         )
+#if os(iOS) && !targetEnvironment(simulator)
+        if locationMethod == .accessoryGPS,
+           deviceSession.retargetAccessory(to: deviceTarget, coordinates: simulationCoordinates) {
+            pendingSessionAnalyticsEvent = .activeLocationUpdated
+            return
+        }
+#endif
         switch deviceSession.updateLocation(
             deviceTarget,
             simulationCoordinates: simulationCoordinates
@@ -699,6 +975,25 @@ final class AppModel {
         case .unavailable:
             break
         }
+
+#if os(iOS) && !targetEnvironment(simulator)
+        if locationMethod == .accessoryGPS {
+            do {
+                guard let identity = try AccessoryGPSCredentials.stored()?.identity() else {
+                    throw AccessoryGPSError.invalidIdentity
+                }
+                deviceSession.startAccessory(identity: identity, target: deviceTarget, coordinates: simulationCoordinates)
+                deviceSession.accessorySession?.durationMinutes = preferences.integer(forKey: "simulation.durationMinutes")
+                deviceSession.accessorySession?.microDriftEnabled = preferences.bool(forKey: "simulation.microDrift")
+                terrain.apply(self)
+            } catch {
+                preserveRecoveryAfterFailure(stage: .locationPreparation, isStoppingOrRestoring: false)
+                isStartingLocationSession = false
+                connectionState = .failed(message: error.localizedDescription)
+            }
+            return
+        }
+#endif
 
         do {
             let pairingRecord = try await pairingService.pairingRecordData()
@@ -750,6 +1045,16 @@ final class AppModel {
         guard !isStartingLocationSession, !isRestoringInterruptedSession, !deviceSession.isBusy else { return }
         guard let recovery = interruptedSession else { return }
         guard !isResettingPairing else { return }
+#if os(iOS) && !targetEnvironment(simulator)
+        if recovery.locationMethod == .accessoryGPS {
+            restorationWasCancelled = false
+            restorationReachedActiveSession = false
+            interruptedSessionError = nil
+            isRestoringInterruptedSession = true
+            await deviceSession.verifyAccessoryRestoration()
+            return
+        }
+#endif
         guard case .paired = pairingStatus else {
             interruptedSessionError = String(localized: "Pair this iPhone before restoring its real location.")
             return
@@ -817,6 +1122,7 @@ final class AppModel {
     }
 
     func stopLocationSession() {
+        if isSwitchingMethod { switchCancelled = true }
         if cancelPendingLocationPreparation() { return }
         isStoppingLocationSessionForRestoration = true
         deviceSession.stop()
@@ -843,6 +1149,16 @@ final class AppModel {
 
     func appBecameActive() {
         guard hasCompletedOnboarding else { return }
+#if os(iOS)
+        // The Keychain can be locked at cold launch.
+        if locationMethod == .accessoryGPS, canChangeLocationMethod {
+            hasAccessoryGPSCredentials = (try? AccessoryGPSCredentials.stored()?.identity()) != nil
+            if deviceSession.phase == .idle { connectionState = locationMethodIsReady ? .ready : .notConfigured }
+        }
+#endif
+#if os(iOS) && !targetEnvironment(simulator)
+        deviceSession.accessorySession?.becameActive()
+#endif
         // Refresh the displayed permission even without an active simulation.
         // reconcile never asks for Always access.
         deviceSession.backgroundKeepAlive.reconcile()
@@ -884,11 +1200,16 @@ final class AppModel {
             subtitle: refreshed.subtitle,
             latitude: stored.latitude,
             longitude: stored.longitude,
-            isCustomName: stored.isCustomName
+            isCustomName: stored.isCustomName,
+            coordinatesAreWGS84: stored.coordinatesAreWGS84 ?? refreshed.coordinatesAreWGS84
         )
     }
 
     private func applyDeviceSessionPhase(_ phase: DeviceSessionPhase) {
+        defer {
+            liveStatus.refresh(self)
+            terrain.refresh(self)
+        }
         switch phase {
         case .idle:
             pendingSessionAnalyticsEvent = nil
@@ -909,11 +1230,7 @@ final class AppModel {
             pendingSessionRecovery = nil
             pendingLocationStartIdentifier = nil
             lastRecoverySaveDate = nil
-            if case .paired = pairingStatus {
-                connectionState = .ready
-            } else {
-                connectionState = .notConfigured
-            }
+            connectionState = locationMethodIsReady ? .ready : .notConfigured
         case .openingLocalDevVPN, .discovering, .connecting:
             connectionState = .connecting
         case .stopping:
@@ -942,6 +1259,11 @@ final class AppModel {
                 }
             } else {
                 activatePendingSessionRecovery(at: target)
+                // A device can become ready while SwiftUI is suspended. Start
+                // the task here as well as handling foreground phase changes.
+                if !isSwitchingMethod, isRunningRouteSession, routeController?.phase == .preparing {
+                    routeController?.handleDeviceSessionPhase(phase, deviceSession: deviceSession, appModel: self)
+                }
             }
         case .failed(let message):
             pendingSessionAnalyticsEvent = nil
@@ -1044,11 +1366,13 @@ final class AppModel {
             recovery.customRoutePoints == nil
                 || (recovery.nextCustomRoutePointIndex ?? 0) >= (recovery.customRoutePoints?.count ?? 0)
         {
+            let method = recovery.locationMethod
             recovery = .fixed(
                 at: destination,
                 mode: recovery.fixedCoordinateMode
                     ?? FixedCoordinateMode.recommended(for: destination)
             )
+            recovery.locationMethod = method
         } else {
             recovery.lastReportedLocation = target
             recovery.updatedAt = now

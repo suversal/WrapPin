@@ -408,6 +408,15 @@ for marker in [
     "    private func clearPendingSession()",
 ]:
     assert "backgroundKeepAlive.stop()" in method_block(session, marker)
-assert info.get("UIBackgroundModes") == ["location"]
+# AVKit Picture in Picture needs audio background mode. The refresh guide
+# is bounded by the settings trip, never used for silent keep-alive.
+assert info.get("UIBackgroundModes") == ["location", "audio"]
+guide = (ROOT / "WrapPin/Features/Home/LocationRefreshGuide.swift").read_text()
+assert "AVPictureInPictureController" in guide and "session.refreshingServices" in guide
+assert "worker?.cancel()" in guide and "stopPictureInPicture()" in guide
+assert "setActive(false" in guide
+for path in [KEEP_ALIVE, SESSION, ROOT / "WrapPin/Services/AccessoryGPSLocationSession.swift"]:
+    assert "AVAudio" not in path.read_text()
+assert "AVAudioPlayer" not in guide and "AVAudioEngine" not in guide
 assert "BGTaskSchedulerPermittedIdentifiers" not in info
 print("Pairing and location sessions are independent of BGTaskScheduler")

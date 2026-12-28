@@ -21,6 +21,7 @@ struct CustomRouteEditor: View {
     @State private var coordinateMode: FixedCoordinateMode
     @State private var routingStyle: CustomRouteRoutingStyle
     @State private var camera: MapCameraPosition
+    @State private var isDrawing = false
     @State private var isImporting = false
     @State private var importTask: Task<Void, Never>?
     @State private var isReadingFile = false
@@ -257,6 +258,13 @@ struct CustomRouteEditor: View {
             .onChange(of: routingStyle) { _, _ in
                 rebuildPreviewRoute()
             }
+            .fullScreenCover(isPresented: $isDrawing) {
+                RouteDrawingView(camera: visibleRegion.map { .region($0) } ?? camera, seed: points) { result in
+                    rememberEdit()
+                    points = result
+                    fitRoute()
+                }
+            }
             .fileImporter(isPresented: $isImporting,
                           allowedContentTypes: [UTType(filenameExtension: "gpx") ?? .xml, .xml],
                           allowsMultipleSelection: false, onCompletion: importFile)
@@ -355,7 +363,14 @@ struct CustomRouteEditor: View {
                     .padding(.horizontal, 16).padding(.vertical, 11)
                     .liquidGlassSurface(in: Capsule())
                 Spacer()
-                Color.clear.frame(width: 44, height: 44).accessibilityHidden(true)
+                if !isPickingOnMap && routingStyle == .straightLine {
+                    Button { isDrawing = true } label: {
+                        Image(systemName: "pencil.tip").frame(width: 44, height: 44)
+                            .liquidGlassControl(in: Circle())
+                    }.accessibilityLabel("Draw route").disabled(isReadingFile)
+                } else {
+                    Color.clear.frame(width: 44, height: 44).accessibilityHidden(true)
+                }
             }
         }
         .font(.system(size: 17, weight: .semibold))
@@ -463,6 +478,12 @@ struct CustomRouteEditor: View {
                             Spacer(minLength: 8)
                             Text("\(speed, specifier: "%.1f") km/h").monospacedDigit()
                         }.font(.subheadline)
+                        HStack {
+                            Button("Walking") { speed = 5 }
+                            Button("Run") { speed = 10 }
+                            Button("Cycling") { speed = 18 }
+                            Button("Driving") { speed = 60 }
+                        }.buttonStyle(.bordered).controlSize(.small)
                         Slider(value: $speed, in: 0.1...240, step: 0.1)
                             .accessibilityLabel("Simulation speed")
                             .accessibilityIdentifier("customRoute.speed")
@@ -797,11 +818,36 @@ struct CustomRouteEditor: View {
         }
     }
 
+    private var canCloseRoute: Bool {
+        let limit = routingStyle == .straightLine ? GPXRouteParser.maximumPointCount : CustomRouteRoutingStyle.maximumRoadWaypointCount
+        guard points.count >= 2, points.count < limit, let first = points.first, let last = points.last else { return false }
+        return MKMapPoint(first.coordinate).distance(to: MKMapPoint(last.coordinate)) > 0.01
+    }
+
     private var editorControls: some View {
         VStack(spacing: 0) {
             HStack(spacing: 16) {
                 importButton.frame(maxWidth: .infinity, alignment: .leading)
+                Button("Draw route", systemImage: "pencil.tip") { isDrawing = true }
+                    .foregroundStyle(.tint).frame(minHeight: 44)
+                    .disabled(routingStyle != .straightLine)
+                    .accessibilityIdentifier("customRoute.draw")
                 undoButton.frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            HStack {
+                Button("Reverse route", systemImage: "arrow.left.arrow.right") {
+                    rememberEdit()
+                    points.reverse()
+                }.disabled(points.count < 2)
+                Spacer()
+                Button("Close route", systemImage: "arrow.trianglehead.clockwise") {
+                    guard let first = points.first else { return }
+                    rememberEdit()
+                    points.append(RouteWaypoint(coordinate: first.coordinate, name: first.name, address: first.address))
+                }.disabled(!canCloseRoute)
+            }.frame(minHeight: 44).foregroundStyle(.tint)
+            if routingStyle != .straightLine {
+                Text("Choose straight lines to draw freely.").font(.caption).foregroundStyle(.secondary)
             }
             HStack(spacing: 8) {
                 Button { isShowingOptions = true } label: {

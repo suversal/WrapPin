@@ -15,6 +15,7 @@ struct SessionRecoveryView: View {
     let onCancel: () -> Void
 
     @State private var isConfirmingRestore = false
+    private var isAccessory: Bool { recovery.locationMethod == .accessoryGPS }
 
     var body: some View {
         ViewThatFits(in: .vertical) {
@@ -117,7 +118,7 @@ struct SessionRecoveryView: View {
                     ProgressView()
                     Text(
                         isRestoring
-                            ? String(localized: "Restoring this iPhone's real location…")
+                            ? (isAccessory ? String(localized: "Checking real location…") : String(localized: "Restoring this iPhone's real location…"))
                             : String(localized: "Resuming the previous session…")
                     )
                         .font(.subheadline.weight(.semibold))
@@ -137,21 +138,29 @@ struct SessionRecoveryView: View {
                 .wrapPinPrimaryButton()
                 .disabled(!isPaired)
 
-                Button(role: .destructive) {
-                    isConfirmingRestore = true
-                } label: {
-                    Label("Restore Real Location", systemImage: "location.slash.fill")
-                        .frame(maxWidth: .infinity)
+                if isAccessory {
+                    Button(action: onRestore) {
+                        Label("Check Real Location", systemImage: "location.circle")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .wrapPinSecondaryButton(tint: .blue)
+                } else {
+                    Button(role: .destructive) {
+                        isConfirmingRestore = true
+                    } label: {
+                        Label("Restore Real Location", systemImage: "location.slash.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .wrapPinSecondaryButton(tint: .red)
+                    .disabled(!isPaired)
                 }
-                .wrapPinSecondaryButton(tint: .red)
-                .disabled(!isPaired)
 
                 Button("My Real Location Is Already Back", action: onAlreadyRestored)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
 
-            if !isPaired {
+            if !isPaired && !isAccessory {
                 Label("Pair this iPhone before resuming or restoring the session.", systemImage: "iphone.and.arrow.forward")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -166,7 +175,9 @@ struct SessionRecoveryView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            Text("Restoring reconnects only long enough to clear the simulated location. Nothing starts automatically. Keep WrapPin open until it finishes.")
+            Text(isAccessory
+                 ? String(localized: "Checking reads a new system location without connecting to the accessory. Credentials are only needed to resume.")
+                 : String(localized: "Restoring reconnects only long enough to clear the simulated location. Nothing starts automatically. Keep WrapPin open until it finishes."))
                 .font(.caption2)
                 .foregroundStyle(.tertiary)
                 .multilineTextAlignment(.center)

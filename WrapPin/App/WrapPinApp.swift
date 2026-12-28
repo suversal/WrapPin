@@ -17,22 +17,10 @@ struct WrapPinApp: App {
 
     var body: some Scene {
         WindowGroup {
-            Group {
-                if appModel.hasCompletedOnboarding || shouldBypassOnboarding {
-                    HomeView(
-                        showDeviceSetupInitially: appModel.shouldPresentDeviceSetup
-                            || shouldShowDeviceSetupInitially,
-                        showSettingsInitially: shouldShowSettingsInitially
-                    )
-                    .task { await releaseUpdates.checkOnLaunch() }
-                    .transition(.opacity)
-                } else {
-                    OnboardingView()
-                        .transition(.opacity)
-                }
-            }
+            normalContent
                 .environment(appModel)
                 .environment(releaseUpdates)
+                .task { appModel.prepareProvisionedAccessoryGPS() }
                 .preferredColorScheme(preferredColorScheme)
                 .animation(
                     reduceMotion ? nil : .easeInOut(duration: 0.25),
@@ -45,6 +33,23 @@ struct WrapPinApp: App {
                     guard phase == .active else { return }
                     appModel.appBecameActive()
                 }
+        }
+    }
+
+    @ViewBuilder
+    private var normalContent: some View {
+        if ConnectionHealthView.readsSourceOnLaunch {
+            NavigationStack { ConnectionHealthView() }
+        } else if appModel.hasCompletedOnboarding || shouldBypassOnboarding {
+            HomeView(
+                showDeviceSetupInitially: appModel.shouldPresentDeviceSetup || shouldShowDeviceSetupInitially,
+                showSettingsInitially: shouldShowSettingsInitially
+            )
+            .task { await releaseUpdates.checkOnLaunch() }
+            .transition(.opacity)
+        } else {
+            OnboardingView()
+                .transition(.opacity)
         }
     }
 

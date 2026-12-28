@@ -12,11 +12,16 @@ final class MapViewModel: NSObject, MKLocalSearchCompleterDelegate {
     var isResolvingAddress = false
     var isFindingRealLocation = false
     private(set) var realLocationRevision = 0
+    var rejectsAccessoryReadbacks = false {
+        didSet {
+            if oldValue != rejectsAccessoryReadbacks { invalidateRealLocationCache() }
+        }
+    }
     var currentRealCoordinate: CLLocationCoordinate2D? {
         guard isRealLocationCacheTrusted else { return nil }
         // A fresh approximate fix is still useful for centering the map, just as on Home.
         return [lastRealLocation, locationManager.location].compactMap { $0 }
-            .filter { !Self.isSimulated($0) && $0.horizontalAccuracy >= 0 && Date().timeIntervalSince($0.timestamp) <= 300 }
+            .filter { !isSimulated($0) && $0.horizontalAccuracy >= 0 && Date().timeIntervalSince($0.timestamp) <= 300 }
             .max(by: { $0.timestamp < $1.timestamp })?.coordinate
     }
     var errorMessage: String? {
@@ -182,7 +187,7 @@ final class MapViewModel: NSObject, MKLocalSearchCompleterDelegate {
                 errorMessage = nil
                 searchResults = [LocationTarget(name: String(localized: "Entered Location"),
                     subtitle: String(localized: "Entered using coordinates"),
-                    latitude: coordinate.latitude, longitude: coordinate.longitude)]
+                    latitude: coordinate.latitude, longitude: coordinate.longitude, coordinatesAreWGS84: true)]
                 return
             }
             isSearching = true
@@ -191,7 +196,8 @@ final class MapViewModel: NSObject, MKLocalSearchCompleterDelegate {
             await selectCoordinate(
                 coordinate,
                 fallbackName: String(localized: "Entered Location"),
-                recenter: true
+                recenter: true,
+                coordinatesAreWGS84: true
             )
             isSearching = false
             return
@@ -217,7 +223,8 @@ final class MapViewModel: NSObject, MKLocalSearchCompleterDelegate {
                 ? String(localized: "Location details unavailable")
                 : place.address,
             latitude: place.latitude,
-            longitude: place.longitude
+            longitude: place.longitude,
+            coordinatesAreWGS84: true
         )
         selectedLocation = target
         errorMessage = nil
@@ -259,7 +266,8 @@ final class MapViewModel: NSObject, MKLocalSearchCompleterDelegate {
             fallbackName: refreshedFallbackName(for: target),
             recenter: false,
             preserveName: !target.usesGenericMapName,
-            isCustomName: target.isCustomName
+            isCustomName: target.isCustomName,
+            coordinatesAreWGS84: target.coordinatesAreWGS84
         )
 
         guard selectedLocation?.id == target.id else { return nil }
@@ -513,7 +521,8 @@ final class MapViewModel: NSObject, MKLocalSearchCompleterDelegate {
         fallbackName: String,
         recenter: Bool,
         preserveName: Bool = false,
-        isCustomName: Bool? = nil
+        isCustomName: Bool? = nil,
+        coordinatesAreWGS84: Bool? = nil
     ) async {
         errorMessage = nil
         let lookupID = UUID()
@@ -531,7 +540,8 @@ final class MapViewModel: NSObject, MKLocalSearchCompleterDelegate {
             subtitle: String(localized: "Finding nearby address…"),
             latitude: coordinate.latitude,
             longitude: coordinate.longitude,
-            isCustomName: isCustomName
+            isCustomName: isCustomName,
+            coordinatesAreWGS84: coordinatesAreWGS84
         )
         selectedLocation = pendingTarget
 
@@ -557,7 +567,8 @@ final class MapViewModel: NSObject, MKLocalSearchCompleterDelegate {
             subtitle: item.map(placeDescription(for:)) ?? unavailableAddressDescription(for: coordinate),
             latitude: coordinate.latitude,
             longitude: coordinate.longitude,
-            isCustomName: selected.isCustomName
+            isCustomName: selected.isCustomName,
+            coordinatesAreWGS84: selected.coordinatesAreWGS84
         )
     }
 
@@ -755,7 +766,7 @@ final class MapViewModel: NSObject, MKLocalSearchCompleterDelegate {
         // After a session stops, Core Location can keep delivering the last
         // simulated fix with a new timestamp until it reacquires the real one.
         // Keep waiting instead of caching it as this iPhone's real location.
-        guard !Self.isSimulated(location) else { return }
+        guard !isSimulated(location) else { return }
         if requiresFreshRealLocation,
            let locationRequestStartedAt,
            location.timestamp < locationRequestStartedAt.addingTimeInterval(-0.5) {
@@ -793,7 +804,7 @@ final class MapViewModel: NSObject, MKLocalSearchCompleterDelegate {
         let candidates = [lastRealLocation, locationManager.location]
             .compactMap { $0 }
             .filter {
-                !Self.isSimulated($0)
+                !isSimulated($0)
                     && $0.horizontalAccuracy >= 0
                     && $0.horizontalAccuracy <= 1_000
                     && Date().timeIntervalSince($0.timestamp) <= 300
@@ -802,8 +813,9 @@ final class MapViewModel: NSObject, MKLocalSearchCompleterDelegate {
         return candidates.max { $0.timestamp < $1.timestamp }
     }
 
-    private static func isSimulated(_ location: CLLocation) -> Bool {
+    private func isSimulated(_ location: CLLocation) -> Bool {
         location.sourceInformation?.isSimulatedBySoftware == true
+            || (rejectsAccessoryReadbacks && location.sourceInformation?.isProducedByAccessory == true)
     }
 }
 

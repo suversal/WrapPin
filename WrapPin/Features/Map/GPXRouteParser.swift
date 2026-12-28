@@ -87,3 +87,21 @@ final class GPXRouteParser: NSObject, XMLParserDelegate {
         parser.abortParsing()
     }
 }
+
+enum GPXRouteWriter {
+    static func track(_ points: [SimulationCoordinates]) throws -> Data {
+        guard points.count >= 2 else { throw GPXRouteError.invalidPoints }
+        guard points.count <= GPXRouteParser.maximumPointCount else { throw GPXRouteError.tooLarge }
+        var xml = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <gpx version="1.1" creator="WrapPin" xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg>
+        """
+        for point in points {
+            guard CLLocationCoordinate2DIsValid(.init(latitude: point.latitude, longitude: point.longitude))
+            else { throw GPXRouteError.invalidPoints }
+            xml += String(format: "<trkpt lat=\"%.9f\" lon=\"%.9f\"/>\n",
+                          locale: Locale(identifier: "en_US_POSIX"), point.latitude, point.longitude)
+        }
+        return Data((xml + "</trkseg></trk></gpx>").utf8)
+    }
+}

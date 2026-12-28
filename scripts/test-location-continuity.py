@@ -42,10 +42,11 @@ enum RouteMode: String, Codable { case walking, driving }
 @MainActor final class AppModel {
     enum PairingStatus { case paired }
     let pairingStatus = PairingStatus.paired
+    let locationMethodIsReady = true
     let deviceSession = LocalDeviceSessionCoordinator()
     func startRouteLocationSession(at: LocationTarget, destination: LocationTarget,
         mode: RouteMode, coordinateMode: FixedCoordinateMode, speedMetresPerSecond: Double,
-        customRoutePoints: [SavedRoutePoint]? = nil) async {
+        customRoutePoints: [SavedRoutePoint]? = nil, nextPointIndex: Int = 1) async {
         preconditionFailure("Route startup is outside this device-boundary fixture")
     }
     func recordCustomRouteProgress(nextPointIndex: Int, at target: LocationTarget) {}
@@ -290,16 +291,18 @@ paths = [
     'WrapPin/Features/Map/SimulationRoute.swift',
     'WrapPin/Features/Map/GPXRouteParser.swift',
     'WrapPin/Models/SessionRecoveryRecord.swift',
+    'WrapPin/Models/LocationMethod.swift',
     'WrapPin/Features/Map/WalkingSimulationController.swift',
 ]
 sources = '\n'.join((root / path).read_text() for path in paths)
 for imported in ['import WrapPinPairingFFI\n', 'import UIKit\n', 'import Observation\n']:
     sources = sources.replace(imported, '')
 sources = sources.replace('@Observable\n', '').replace('@ObservationIgnored\n', '')
-with tempfile.TemporaryDirectory() as directory:
-    temporary = Path(directory)
-    swift = temporary / 'continuity.swift'
-    binary = temporary / 'continuity'
-    swift.write_text(fakes + sources + checks)
-    subprocess.run(['xcrun', 'swiftc', '-parse-as-library', '-module-cache-path', str(temporary / 'cache'), str(swift), '-o', str(binary)], check=True)
-    subprocess.run([str(binary)], check=True, timeout=30)
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as directory:
+        temporary = Path(directory)
+        swift = temporary / 'continuity.swift'
+        binary = temporary / 'continuity'
+        swift.write_text(fakes + sources + checks)
+        subprocess.run(['xcrun', 'swiftc', '-parse-as-library', '-module-cache-path', str(temporary / 'cache'), str(swift), '-o', str(binary)], check=True)
+        subprocess.run([str(binary)], check=True, timeout=30)

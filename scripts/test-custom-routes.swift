@@ -24,6 +24,7 @@ final class LocalDeviceSessionCoordinator {
 @MainActor
 final class AppModel {
     var pairingStatus = TestPairingStatus.paired
+    var locationMethodIsReady: Bool { pairingStatus == .paired }
     let deviceSession = LocalDeviceSessionCoordinator()
     var savedPoints: [SavedRoutePoint]?
     var nextPointIndex: Int?
@@ -31,7 +32,8 @@ final class AppModel {
     var capturedSpeed: Double?
     func startRouteLocationSession(at: LocationTarget, destination: LocationTarget, mode: RouteMode,
                                    coordinateMode: FixedCoordinateMode, speedMetresPerSecond: Double,
-                                   customRoutePoints: [SavedRoutePoint]?) async {
+                                   customRoutePoints: [SavedRoutePoint]?, nextPointIndex: Int) async {
+        self.nextPointIndex = nextPointIndex
         savedPoints = customRoutePoints
         capturedMode = mode
         capturedSpeed = speedMetresPerSecond
@@ -81,6 +83,32 @@ struct CustomRouteChecks {
         precondition(planner.routes.count == 1 && planner.destination?.latitude == pointC.latitude)
         precondition(!planner.isLoading && planner.errorMessage == nil)
 
+        let gpxData = try GPXRouteWriter.track([pointC, pointB, pointA].map {
+            SimulationCoordinates(latitude: $0.latitude, longitude: $0.longitude)
+        })
+        let reversed = try GPXRouteParser.parse(gpxData)
+        precondition(reversed.first?.coordinates.first?.longitude == pointC.longitude)
+        precondition(reversed.first?.coordinates.last?.latitude == pointA.latitude)
+        expectFailure { _ = try GPXRouteWriter.track([]) }
+        expectFailure { _ = try GPXRouteWriter.track([.init(latitude: 99, longitude: 1), .init(latitude: 1, longitude: 1)]) }
+        let advanced = WalkingSimulationController()
+        let advancedModel = AppModel()
+        advanced.prepare(route: route, destination: planner.destination!, coordinateMode: .wgs84)
+        advanced.startFraction = 0.75
+        advanced.customRouteSpeedKilometresPerHour = 36
+        await advanced.start(using: advancedModel)
+        precondition(advancedModel.nextPointIndex == 2 && abs(advanced.progress - 0.75) < 0.00001)
+        precondition(advanced.currentCoordinate!.longitude > pointB.longitude)
+        advanced.prepare(route: route, destination: planner.destination!, coordinateMode: .wgs84)
+        precondition(advanced.startFraction == 0)
+        let cruiseDistance = advanced.movementStep(elapsed: 1)
+        advanced.slowsForTurns = true
+        let turnDistance = advanced.movementStep(elapsed: 1)
+        precondition(turnDistance < cruiseDistance && turnDistance > 0)
+        advanced.prepare(route: route, destination: planner.destination!, coordinateMode: .wgs84)
+        advanced.smoothSpeed = true
+        let smoothDistance = advanced.movementStep(elapsed: 1)
+        precondition(smoothDistance > 0 && smoothDistance < turnDistance)
         let simulation = WalkingSimulationController()
         let model = AppModel()
         let destination = planner.destination!
@@ -140,6 +168,39 @@ struct CustomRouteChecks {
         simulation.handleDeviceSessionPhase(.active, deviceSession: model.deviceSession, appModel: model)
         try await Task.sleep(for: .milliseconds(1100))
         precondition(simulation.phase == .arrived && simulation.currentCoordinate?.latitude == tinyEnd.latitude)
+        let repeating = WalkingSimulationController()
+        let loopModel = AppModel()
+        repeating.prepare(route: tinyRoute, destination: tinyDestination, coordinateMode: .wgs84)
+        repeating.repeatsRoute = true
+        await repeating.start(using: loopModel)
+        repeating.handleDeviceSessionPhase(.active, deviceSession: loopModel.deviceSession, appModel: loopModel)
+        try await Task.sleep(for: .milliseconds(1150))
+        precondition(repeating.phase == .walking && repeating.completedLegs == 1)
+        precondition(repeating.isReversed)
+        repeating.togglePause()
+        repeating.prepareForSwitch()
+        precondition(repeating.phase == .preparing)
+        repeating.handleDeviceSessionPhase(.active, deviceSession: loopModel.deviceSession, appModel: loopModel)
+        precondition(repeating.phase == .paused)
+        repeating.stop(using: loopModel.deviceSession)
+        let closed = try SimulationRoute(coordinates: [pointA, tinyEnd, pointA], name: "Closed")
+        let loopStart = LocationTarget(name: "Closed", subtitle: "", latitude: pointA.latitude, longitude: pointA.longitude)
+        repeating.prepare(route: closed, destination: loopStart, coordinateMode: .wgs84)
+        precondition(!repeating.repeatsRoute)
+        repeating.repeatsRoute = true
+        await repeating.start(using: loopModel)
+        repeating.handleDeviceSessionPhase(.active, deviceSession: loopModel.deviceSession, appModel: loopModel)
+        try await Task.sleep(for: .milliseconds(1150))
+        precondition(!repeating.isReversed && repeating.completedLegs == 1 && repeating.phase == .walking)
+        repeating.stop(using: loopModel.deviceSession)
+        repeating.prepare(route: tinyRoute, destination: tinyDestination, coordinateMode: .wgs84)
+        repeating.playback = .roundTrip
+        await repeating.start(using: loopModel)
+        repeating.handleDeviceSessionPhase(.active, deviceSession: loopModel.deviceSession, appModel: loopModel)
+        try await Task.sleep(for: .milliseconds(2450))
+        precondition(repeating.phase == .arrived && repeating.completedLegs == 2 && repeating.isReversed)
+        precondition(abs((repeating.currentCoordinate?.latitude ?? 0) - pointA.latitude) < 0.000001)
+        print("Round trip returns to the original start and stops after two legs")
         let returnedStart = simulation.prepareReturnTrip()
         precondition(returnedStart?.name == "Tiny start")
         precondition(abs((returnedStart?.latitude ?? 0) - pointA.latitude) < 0.00000001)

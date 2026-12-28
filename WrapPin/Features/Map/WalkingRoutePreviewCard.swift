@@ -27,6 +27,7 @@ struct WalkingRoutePreviewCard: View {
     @State private var panelDrag: CGFloat = 0
     private var expansion: CGFloat { min(1, max(0, (isCollapsed ? 0 : 1) - panelDrag / 220)) }
 
+    @State private var showsOptions = false
     @State private var isConfirmingStop = false
 
     var body: some View {
@@ -35,6 +36,7 @@ struct WalkingRoutePreviewCard: View {
                 MapPanelDisclosure(isCollapsed: $isCollapsed) { panelDrag = $0 }
             }
             cardContent
+            if simulation.locksDestination && !isCollapsed { ElevationReadout() }
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 16)
@@ -47,6 +49,7 @@ struct WalkingRoutePreviewCard: View {
                     )
             }
         }
+        .sheet(isPresented: $showsOptions) { RouteOptionsView(simulation: simulation) }
         .sensoryFeedback(.selection, trigger: selectedRouteIndex)
         .confirmationDialog(
             "Stop the route and restore this iPhone's real location?",
@@ -70,17 +73,20 @@ struct WalkingRoutePreviewCard: View {
     private var cardContent: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 12) {
-                Image(systemName: phaseSymbol)
-                    .font(.system(size: 24, weight: .semibold))
-                    .foregroundStyle(phaseColour)
-                    .contentTransition(.symbolEffect(.replace))
-                    .frame(width: 32)
-                    .accessibilityHidden(true)
+                Button { showsOptions = true } label: {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(phaseColour)
+                        .frame(width: 40, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Route options")
+                .accessibilityIdentifier("route.options")
 
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 8) {
                         Text(phaseTitle).font(.headline)
-                        if route.isCustom && !isCollapsed {
+                        if (route.isCustom || showsProgress) && !isCollapsed {
                             Spacer(minLength: 4)
                             Text(simulationSpeedText).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                         }
@@ -175,7 +181,7 @@ struct WalkingRoutePreviewCard: View {
     }
 
     private var simulationSpeedText: String {
-        String(format: NSLocalizedString("%.1f km/h", comment: ""), simulation.speedMetresPerSecond * 3.6)
+        String(format: NSLocalizedString("%.1f km/h", comment: ""), (showsProgress ? simulation.speedNow : simulation.speedMetresPerSecond) * 3.6)
     }
 
     private var customRouteSpeedControl: some View {
@@ -254,7 +260,7 @@ struct WalkingRoutePreviewCard: View {
             Slider(value: drivingSpeedBinding, in: 5...240, step: 1)
                 .accessibilityLabel("Simulated driving speed")
                 .accessibilityValue(drivingSpeedText)
-            Text("Constant route speed · 5–240 km/h")
+            Text("Cruising speed · 5–240 km/h")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -605,7 +611,7 @@ struct WalkingRoutePreviewCard: View {
     private var phaseSubtitle: String {
         switch simulation.phase {
         case .idle, .preparing, .failed:
-            route.isCustom ? String(format: NSLocalizedString("Ending at %@", comment: ""), destination.name) : String(
+            route.isCustom || simulation.startFraction > 0 ? String(format: NSLocalizedString("Ending at %@", comment: ""), destination.name) : String(
                 format: NSLocalizedString("Current Location to %@", comment: ""),
                 destination.name
             )
@@ -622,16 +628,6 @@ struct WalkingRoutePreviewCard: View {
             )
         case .stopping:
             String(localized: "Restoring this iPhone's real location")
-        }
-    }
-
-    private var phaseSymbol: String {
-        switch simulation.phase {
-        case .idle, .preparing, .walking: route.isCustom ? "point.topleft.down.to.point.bottomright.curvepath" : simulation.mode.symbol
-        case .paused: "pause.circle.fill"
-        case .arrived: "checkmark.circle.fill"
-        case .stopping: "location.slash.fill"
-        case .failed: "exclamationmark.triangle.fill"
         }
     }
 
@@ -686,7 +682,7 @@ struct WalkingRoutePreviewCard: View {
     }
 
     private var distanceText: String {
-        formatDistance(showsProgress ? simulation.remainingDistance : route.distance)
+        formatDistance(showsProgress || simulation.startFraction > 0 ? simulation.remainingDistance : route.distance)
     }
 
     private func formatDistance(_ distance: CLLocationDistance) -> String {

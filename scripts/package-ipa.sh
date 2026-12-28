@@ -78,7 +78,16 @@ package() {
         CODE_SIGNING_ALLOWED=NO \
         -quiet
 
-    check_identity "${app}"
+    check_identity "$app"
+    local live="$app/PlugIns/WrapPinLive.appex"
+    if [[ "$has_extension" == yes ]]; then
+        live="$app/PlugIns/WrapPinTunnelLive.appex"
+    fi
+    check_identity "$live"
+    if [[ "$(plist_value "$live" CFBundleIdentifier)" != "$(plist_value "$app" CFBundleIdentifier).live" ]]; then
+        print -u2 "Invalid Live Activity extension ID."
+        exit 1
+    fi
     if [[ "${has_extension}" == yes ]]; then
         check_identity "${extension}"
         local app_id="$(plist_value "${app}" CFBundleIdentifier)"
@@ -86,8 +95,8 @@ package() {
             print -u2 "The Packet Tunnel extension ID must be ${app_id}.tunnel."
             exit 1
         fi
-    elif [[ -e "${app}/PlugIns" ]]; then
-        print -u2 "The Standard edition must not contain an app extension."
+    elif [[ -e "$extension" ]]; then
+        print -u2 "The Standard edition must not contain the Packet Tunnel extension."
         exit 1
     fi
 

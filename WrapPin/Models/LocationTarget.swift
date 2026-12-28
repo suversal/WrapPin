@@ -6,17 +6,21 @@ struct LocationTarget: Codable, Hashable, Identifiable, Sendable {
     let latitude: Double
     let longitude: Double
     let isCustomName: Bool?
+    let coordinatesAreWGS84: Bool?
 
-    init(name: String, subtitle: String, latitude: Double, longitude: Double, isCustomName: Bool? = nil) {
+    init(name: String, subtitle: String, latitude: Double, longitude: Double,
+         isCustomName: Bool? = nil, coordinatesAreWGS84: Bool? = nil) {
         self.name = name
         self.subtitle = subtitle
         self.latitude = latitude
         self.longitude = longitude
         self.isCustomName = isCustomName
+        self.coordinatesAreWGS84 = coordinatesAreWGS84
     }
 
     func renamed(to name: String) -> Self {
-        Self(name: name, subtitle: subtitle, latitude: latitude, longitude: longitude, isCustomName: true)
+        Self(name: name, subtitle: subtitle, latitude: latitude, longitude: longitude,
+             isCustomName: true, coordinatesAreWGS84: coordinatesAreWGS84)
     }
 
     var id: String {

@@ -58,6 +58,13 @@ enum ConnectionState: Equatable { case ready, active, notConfigured, failed(mess
     func removeRecord() async throws { value = nil; deletes += 1 }
 }
 @MainActor final class Model {
+    enum LocationMethod { case developer, accessoryGPS }
+    var locationMethod = LocationMethod.developer
+    var locationMethodIsReady: Bool {
+        if locationMethod == .accessoryGPS { return true }
+        if case .paired = pairingStatus { return true }
+        return false
+    }
     let onDevicePairing = PairingFake()
     let deviceSession = SessionFake()
     let pairingService = StoreFake()
@@ -66,6 +73,7 @@ enum ConnectionState: Equatable { case ready, active, notConfigured, failed(mess
     var connectionState = ConnectionState.notConfigured
     var pairingImportError: String?
     var sharesAnonymousUsageStatistics = false
+    var isSwitchingMethod = false
     var isStartingLocationSession = false
     var isRestoringInterruptedSession = false
     func cancelPendingLocationPreparation() -> Bool { false }
@@ -115,6 +123,10 @@ checks = r'''
         await reset.value
         precondition(model.pairingService.value == nil && model.pairingStatus == .notPaired)
         precondition(!model.isResettingPairing && resetFinished)
+        model.locationMethod = .accessoryGPS
+        model.pairingService.delayReads = false
+        await model.restorePairingStatus()
+        precondition(model.connectionState == .ready && model.pairingStatus == .notPaired)
         print("Production AppModel checks passed: late read invalidated, import drained before deletion, concurrent reset/import blocked")
     }
 }

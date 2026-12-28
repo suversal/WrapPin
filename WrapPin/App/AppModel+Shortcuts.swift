@@ -62,7 +62,7 @@ extension AppModel {
             throw ShortcutFailure.favouriteMissing
         }
         guard !isRunningRouteSession else { throw ShortcutFailure.routeActive }
-        guard !isStartingLocationSession, !isRestoringInterruptedSession, !deviceSession.isBusy else {
+        guard !isSwitchingMethod, !isStartingLocationSession, !isRestoringInterruptedSession, !deviceSession.isBusy else {
             throw ShortcutFailure.busy
         }
 
@@ -73,7 +73,11 @@ extension AppModel {
     /// Stops the running simulation, or restores the real location after an
     /// interrupted one, and waits until the device answers.
     func performShortcutStop() async throws -> ShortcutStopOutcome {
-        try await waitForShortcutReadiness()
+        if isSwitchingMethod { stopLocationSession() }
+        // Verifying a real fix after an interrupted accessory session needs no credentials.
+        if interruptedSession?.locationMethod != .accessoryGPS || hasLiveLocationSession {
+            try await waitForShortcutReadiness()
+        }
 
         if interruptedSession != nil, !hasLiveLocationSession {
             guard !isRestoringInterruptedSession else { throw ShortcutFailure.busy }
@@ -131,6 +135,10 @@ extension AppModel {
 
     private func waitForShortcutReadiness() async throws {
         guard hasCompletedOnboarding else { throw ShortcutFailure.notSetUp }
+        if locationMethod == .accessoryGPS {
+            guard locationMethodIsReady else { throw ShortcutFailure.notSetUp }
+            return
+        }
         // A cold launch reads the pairing record from the keychain first.
         await waitForShortcut(upTo: .seconds(10)) {
             switch self.pairingStatus {

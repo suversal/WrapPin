@@ -10,14 +10,20 @@
 		A10000000000000000000001 /* Frameworks/WrapPinPairingFFI.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = A10000000000000000000002 /* Frameworks/WrapPinPairingFFI.xcframework */; };
 		C10000000000000000000002 /* Frameworks/WrapPinPairingFFI.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = A10000000000000000000002 /* Frameworks/WrapPinPairingFFI.xcframework */; };
 		B10000000000000000000001 /* WrapPinTunnel.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = B10000000000000000000002 /* WrapPinTunnel.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		D10000000000000000000002 /* WrapPinLive.appex */ = {isa = PBXBuildFile; fileRef = D10000000000000000000001; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		D20000000000000000000002 /* WrapPinTunnelLive.appex */ = {isa = PBXBuildFile; fileRef = D20000000000000000000001; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
 		B10000000000000000000003 = {isa = PBXContainerItemProxy; containerPortal = A0000000000000000000000A; proxyType = 1; remoteGlobalIDString = B10000000000000000000006; remoteInfo = WrapPinTunnel; };
+		D10000000000000000000003 = {isa = PBXContainerItemProxy; containerPortal = A0000000000000000000000A; proxyType = 1; remoteGlobalIDString = D10000000000000000000006; remoteInfo = WrapPinLive; };
+		D20000000000000000000003 = {isa = PBXContainerItemProxy; containerPortal = A0000000000000000000000A; proxyType = 1; remoteGlobalIDString = D20000000000000000000006; remoteInfo = WrapPinTunnelLive; };
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
 		B10000000000000000000004 /* Embed App Extensions */ = {isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = ""; dstSubfolderSpec = 13; files = (B10000000000000000000001 /* WrapPinTunnel.appex in Embed App Extensions */, ); name = "Embed App Extensions"; runOnlyForDeploymentPostprocessing = 0; };
+		D10000000000000000000004 /* Embed Live Activity */ = {isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = ""; dstSubfolderSpec = 13; files = (D10000000000000000000002, ); name = "Embed Live Activity"; runOnlyForDeploymentPostprocessing = 0; };
+		D20000000000000000000004 /* Embed Live Activity */ = {isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = ""; dstSubfolderSpec = 13; files = (D20000000000000000000002, ); name = "Embed Live Activity"; runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
@@ -26,11 +32,15 @@
 		A10000000000000000000002 /* Frameworks/WrapPinPairingFFI.xcframework */ = {isa = PBXFileReference; explicitFileType = wrapper.xcframework; path = Frameworks/WrapPinPairingFFI.xcframework; sourceTree = "<group>"; };
 		A20000000000000000000001 /* Configuration/Local.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Configuration/Local.xcconfig; sourceTree = "<group>"; };
 		B10000000000000000000002 /* WrapPinTunnel.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = WrapPinTunnel.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		D10000000000000000000001 /* WrapPinLive.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = WrapPinLive.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		D20000000000000000000001 /* WrapPinTunnelLive.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = WrapPinTunnelLive.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		A00000000000000000000002 /* WrapPin */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = WrapPin; sourceTree = "<group>"; };
 		B10000000000000000000005 /* WrapPinTunnel */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = WrapPinTunnel; sourceTree = "<group>"; };
+		D00000000000000000000001 /* WrapPinLive */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = WrapPinLive; sourceTree = "<group>"; };
+		D00000000000000000000002 /* WrapPinLiveShared */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = WrapPinLiveShared; sourceTree = "<group>"; };
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -43,6 +53,8 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		C10000000000000000000003 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (C10000000000000000000002 /* Frameworks/WrapPinPairingFFI.xcframework in Frameworks */, ); runOnlyForDeploymentPostprocessing = 0; };
+		D10000000000000000000009 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		D20000000000000000000009 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -50,6 +62,8 @@
 			isa = PBXGroup;
 			children = (
 				A00000000000000000000002 /* WrapPin */,
+				D00000000000000000000001 /* WrapPinLive */,
+				D00000000000000000000002 /* WrapPinLiveShared */,
 				B10000000000000000000005 /* WrapPinTunnel */,
 				A20000000000000000000001 /* Configuration/Local.xcconfig */,
 				A10000000000000000000002 /* Frameworks/WrapPinPairingFFI.xcframework */,
@@ -62,6 +76,8 @@
 			children = (
 				A00000000000000000000001 /* WrapPin.app */,
 				C10000000000000000000001 /* WrapPinTunnelEdition.app */,
+				D10000000000000000000001 /* WrapPinLive.appex */,
+				D20000000000000000000001 /* WrapPinTunnelLive.appex */,
 				B10000000000000000000002 /* WrapPinTunnel.appex */,
 			);
 			name = Products;
@@ -77,12 +93,13 @@
 				A00000000000000000000008 /* Sources */,
 				A00000000000000000000003 /* Frameworks */,
 				A00000000000000000000009 /* Resources */,
+				D20000000000000000000004 /* Embed Live Activity */,
 				B10000000000000000000004 /* Embed App Extensions */,
 			);
 			buildRules = (
 			);
-			dependencies = (B10000000000000000000007 /* PBXTargetDependency */, );
-			fileSystemSynchronizedGroups = (
+			dependencies = (D20000000000000000000005, B10000000000000000000007 /* PBXTargetDependency */, );
+			fileSystemSynchronizedGroups = (D00000000000000000000002,
 				A00000000000000000000002 /* WrapPin */,
 			);
 			name = WrapPinTunnelEdition;
@@ -97,16 +114,41 @@
 				C10000000000000000000008 /* Sources */,
 				C10000000000000000000003 /* Frameworks */,
 				C10000000000000000000009 /* Resources */,
+				D10000000000000000000004 /* Embed Live Activity */,
 			);
 			buildRules = ();
-			dependencies = ();
-			fileSystemSynchronizedGroups = (A00000000000000000000002 /* WrapPin */, );
+			dependencies = (D10000000000000000000005, );
+			fileSystemSynchronizedGroups = (D00000000000000000000002, A00000000000000000000002 /* WrapPin */, );
 			name = WrapPinStandard;
 			productName = WrapPin;
 			productReference = A00000000000000000000001 /* WrapPin.app */;
 			productType = "com.apple.product-type.application";
 		};
 		B10000000000000000000006 /* WrapPinTunnel */ = {isa = PBXNativeTarget; buildConfigurationList = B10000000000000000000008; buildPhases = (B10000000000000000000009 /* Sources */, B1000000000000000000000A /* Frameworks */, B1000000000000000000000B /* Resources */, ); buildRules = (); dependencies = (); fileSystemSynchronizedGroups = (B10000000000000000000005 /* WrapPinTunnel */, ); name = WrapPinTunnel; productName = WrapPinTunnel; productReference = B10000000000000000000002 /* WrapPinTunnel.appex */; productType = "com.apple.product-type.app-extension"; };
+		D10000000000000000000006 /* WrapPinLive */ = {
+            isa = PBXNativeTarget;
+            buildConfigurationList = D10000000000000000000007;
+            buildPhases = (D10000000000000000000008, D10000000000000000000009, D1000000000000000000000A, );
+            buildRules = ();
+            dependencies = ();
+            fileSystemSynchronizedGroups = (D00000000000000000000001, D00000000000000000000002, );
+            name = WrapPinLive;
+            productName = WrapPinLive;
+            productReference = D10000000000000000000001;
+            productType = "com.apple.product-type.app-extension";
+        };
+		D20000000000000000000006 /* WrapPinTunnelLive */ = {
+            isa = PBXNativeTarget;
+            buildConfigurationList = D20000000000000000000007;
+            buildPhases = (D20000000000000000000008, D20000000000000000000009, D2000000000000000000000A, );
+            buildRules = ();
+            dependencies = ();
+            fileSystemSynchronizedGroups = (D00000000000000000000001, D00000000000000000000002, );
+            name = WrapPinTunnelLive;
+            productName = WrapPinTunnelLive;
+            productReference = D20000000000000000000001;
+            productType = "com.apple.product-type.app-extension";
+        };
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -138,6 +180,8 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
+				D20000000000000000000006 /* WrapPinTunnelLive */,
+				D10000000000000000000006 /* WrapPinLive */,
 				C10000000000000000000006 /* WrapPinStandard */,
 				A00000000000000000000006 /* WrapPinTunnelEdition */,
 				B10000000000000000000006 /* WrapPinTunnel */,
@@ -155,6 +199,8 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		C10000000000000000000009 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		D1000000000000000000000A = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		D2000000000000000000000A = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -167,14 +213,20 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		C10000000000000000000008 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		D10000000000000000000008 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		D20000000000000000000008 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
 		B10000000000000000000007 /* PBXTargetDependency */ = {isa = PBXTargetDependency; target = B10000000000000000000006 /* WrapPinTunnel */; targetProxy = B10000000000000000000003; };
+		D10000000000000000000005 = {isa = PBXTargetDependency; target = D10000000000000000000006; targetProxy = D10000000000000000000003; };
+		D20000000000000000000005 = {isa = PBXTargetDependency; target = D20000000000000000000006; targetProxy = D20000000000000000000003; };
 /* End PBXTargetDependency section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		B1000000000000000000000A /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		D10000000000000000000009 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		D20000000000000000000009 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin XCBuildConfiguration section */
@@ -327,6 +379,58 @@
 		B1000000000000000000000D /* Release */ = {isa = XCBuildConfiguration; baseConfigurationReference = A20000000000000000000001; buildSettings = {CODE_SIGN_ENTITLEMENTS = "Configuration/WrapPin-Tunnel.entitlements"; CODE_SIGN_STYLE = Automatic; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = "Configuration/WrapPinTunnel-Info.plist"; IPHONEOS_DEPLOYMENT_TARGET = 18.0; PRODUCT_BUNDLE_IDENTIFIER = "$(WRAPPIN_TUNNEL_BUNDLE_IDENTIFIER).tunnel"; PRODUCT_NAME = WrapPinTunnel; SKIP_INSTALL = YES; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; }; name = Release; };
 		C1000000000000000000000E /* Debug */ = {isa = XCBuildConfiguration; baseConfigurationReference = A20000000000000000000001; buildSettings = {ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor; CODE_SIGN_STYLE = Automatic; "EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = "Configuration/WrapPin-Info.plist"; IPHONEOS_DEPLOYMENT_TARGET = 18.0; PRODUCT_BUNDLE_IDENTIFIER = "$(WRAPPIN_BUNDLE_IDENTIFIER)"; WRAPPIN_CALLBACK_SCHEME = wrappin; WRAPPIN_DISPLAY_NAME = WrapPin; PRODUCT_NAME = WrapPin; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; SUPPORTS_MACCATALYST = NO; SWIFT_EMIT_LOC_STRINGS = YES; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; VERSIONING_SYSTEM = "apple-generic"; }; name = Debug; };
 		C1000000000000000000000F /* Release */ = {isa = XCBuildConfiguration; baseConfigurationReference = A20000000000000000000001; buildSettings = {ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor; CODE_SIGN_STYLE = Automatic; "EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = "Configuration/WrapPin-Info.plist"; IPHONEOS_DEPLOYMENT_TARGET = 18.0; PRODUCT_BUNDLE_IDENTIFIER = "$(WRAPPIN_BUNDLE_IDENTIFIER)"; WRAPPIN_CALLBACK_SCHEME = wrappin; WRAPPIN_DISPLAY_NAME = WrapPin; PRODUCT_NAME = WrapPin; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; SUPPORTS_MACCATALYST = NO; SWIFT_EMIT_LOC_STRINGS = YES; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; VERSIONING_SYSTEM = "apple-generic"; }; name = Release; };
+		D1000000000000000000000B /* Debug */ = {isa = XCBuildConfiguration; baseConfigurationReference = A20000000000000000000001; buildSettings = {
+                APPLICATION_EXTENSION_API_ONLY = YES;
+                CODE_SIGN_STYLE = Automatic;
+                GENERATE_INFOPLIST_FILE = NO;
+                INFOPLIST_FILE = "Configuration/WrapPinLive-Info.plist";
+                IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+                PRODUCT_BUNDLE_IDENTIFIER = "$(WRAPPIN_BUNDLE_IDENTIFIER).live";
+                PRODUCT_NAME = WrapPinLive;
+                SKIP_INSTALL = YES;
+                SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) LIVE_WIDGET";
+                SWIFT_VERSION = 5.0;
+                TARGETED_DEVICE_FAMILY = "1,2";
+            }; name = Debug; };
+		D1000000000000000000000C /* Release */ = {isa = XCBuildConfiguration; baseConfigurationReference = A20000000000000000000001; buildSettings = {
+                APPLICATION_EXTENSION_API_ONLY = YES;
+                CODE_SIGN_STYLE = Automatic;
+                GENERATE_INFOPLIST_FILE = NO;
+                INFOPLIST_FILE = "Configuration/WrapPinLive-Info.plist";
+                IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+                PRODUCT_BUNDLE_IDENTIFIER = "$(WRAPPIN_BUNDLE_IDENTIFIER).live";
+                PRODUCT_NAME = WrapPinLive;
+                SKIP_INSTALL = YES;
+                SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) LIVE_WIDGET";
+                SWIFT_VERSION = 5.0;
+                TARGETED_DEVICE_FAMILY = "1,2";
+            }; name = Release; };
+		D2000000000000000000000B /* Debug */ = {isa = XCBuildConfiguration; baseConfigurationReference = A20000000000000000000001; buildSettings = {
+                APPLICATION_EXTENSION_API_ONLY = YES;
+                CODE_SIGN_STYLE = Automatic;
+                GENERATE_INFOPLIST_FILE = NO;
+                INFOPLIST_FILE = "Configuration/WrapPinLive-Info.plist";
+                IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+                PRODUCT_BUNDLE_IDENTIFIER = "$(WRAPPIN_TUNNEL_BUNDLE_IDENTIFIER).live";
+                PRODUCT_NAME = WrapPinTunnelLive;
+                SKIP_INSTALL = YES;
+                SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) LIVE_WIDGET";
+                SWIFT_VERSION = 5.0;
+                TARGETED_DEVICE_FAMILY = "1,2";
+            }; name = Debug; };
+		D2000000000000000000000C /* Release */ = {isa = XCBuildConfiguration; baseConfigurationReference = A20000000000000000000001; buildSettings = {
+                APPLICATION_EXTENSION_API_ONLY = YES;
+                CODE_SIGN_STYLE = Automatic;
+                GENERATE_INFOPLIST_FILE = NO;
+                INFOPLIST_FILE = "Configuration/WrapPinLive-Info.plist";
+                IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+                PRODUCT_BUNDLE_IDENTIFIER = "$(WRAPPIN_TUNNEL_BUNDLE_IDENTIFIER).live";
+                PRODUCT_NAME = WrapPinTunnelLive;
+                SKIP_INSTALL = YES;
+                SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) LIVE_WIDGET";
+                SWIFT_VERSION = 5.0;
+                TARGETED_DEVICE_FAMILY = "1,2";
+            }; name = Release; };
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -350,6 +454,8 @@
 		};
 		B10000000000000000000008 /* Build configuration list for PBXNativeTarget "WrapPinTunnel" */ = {isa = XCConfigurationList; buildConfigurations = (B1000000000000000000000C /* Debug */, B1000000000000000000000D /* Release */, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
 		C10000000000000000000007 /* Build configuration list for PBXNativeTarget "WrapPinStandard" */ = {isa = XCConfigurationList; buildConfigurations = (C1000000000000000000000E /* Debug */, C1000000000000000000000F /* Release */, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		D10000000000000000000007 = {isa = XCConfigurationList; buildConfigurations = (D1000000000000000000000B, D1000000000000000000000C, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		D20000000000000000000007 = {isa = XCConfigurationList; buildConfigurations = (D2000000000000000000000B, D2000000000000000000000C, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
 /* End XCConfigurationList section */
 	};
 	rootObject = A0000000000000000000000A /* Project object */;

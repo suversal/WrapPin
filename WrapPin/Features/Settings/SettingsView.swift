@@ -1,6 +1,7 @@
 import CoreLocation
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 struct SettingsView: View {
     private static let repositoryURL = URL(
@@ -24,8 +25,17 @@ struct SettingsView: View {
     @ScaledMetric(relativeTo: .body) private var xLogoSize: CGFloat = 25
     @State private var isShowingDeviceSetup = false
     @State private var isReplayingOnboarding = false
+    @State private var confirmingSwitch = false
     @State private var isConfirmingReset = false
     @State private var resetError: String?
+    @State private var isImportingAccessoryCredentials = false
+    @State private var isConfirmingAccessoryCredentialRemoval = false
+    @State private var accessoryCredentialError: String?
+    @State private var isExportingLibraryBackup = false
+    @State private var isImportingLibraryBackup = false
+    @State private var libraryBackupDocument: LibraryBackupDocument?
+    @State private var libraryBackupMessage: String?
+    @State private var libraryBackupIsError = false
 #if WRAPPIN_TUNNEL_EDITION
     @StateObject private var builtInTunnel = BuiltInTunnelManager.shared
 #endif
@@ -49,6 +59,63 @@ struct SettingsView: View {
                         mapStylePicker
                     }
                     .padding(.vertical, 4)
+                }
+
+                if LocationMethod.supportsAccessoryGPS {
+                    locationMethodSection
+                    if appModel.locationMethod == .accessoryGPS {
+                        Section {
+                            NavigationLink {
+                                AccessoryPreferencesView()
+                            } label: {
+                                settingsRowLabel("Location refresh and network rules", symbol: "arrow.triangle.2.circlepath")
+                            }
+                        }
+                    }
+                }
+
+                Section {
+                    Toggle("Live Activity", isOn: Bindable(appModel).liveEnabled)
+                } footer: {
+                    Text("Show status and route progress on the Lock Screen and Dynamic Island. No addresses or coordinates are shown.")
+                }
+
+                Section {
+                    if appModel.locationMethod == .accessoryGPS {
+                        Toggle("Use fixed altitude", isOn: Binding(
+                            get: { appModel.fixedAltitude != nil },
+                            set: { appModel.fixedAltitude = $0 ? Int((appModel.terrain.metres ?? 0).rounded()) : nil }
+                        ))
+                        if appModel.fixedAltitude != nil {
+                            let height = Binding<Int>(
+                                get: { appModel.fixedAltitude ?? 0 },
+                                set: { appModel.fixedAltitude = min(9000, max(-500, $0)) }
+                            )
+                            HStack {
+                                Text("Altitude (m)")
+                                TextField("Altitude (m)", value: height, format: .number.grouping(.never))
+                                    .multilineTextAlignment(.trailing).monospacedDigit()
+                                    .keyboardType(.numbersAndPunctuation)
+                                Stepper("Altitude (m)", value: height, in: -500...9000).labelsHidden()
+                            }
+                            Text("Fixed altitude applies to all points and routes. Automatic lookups are paused.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    Toggle("Automatic terrain elevation", isOn: Bindable(appModel).terrainEnabled)
+                        .disabled(appModel.fixedAltitude != nil && appModel.locationMethod == .accessoryGPS)
+                    if appModel.terrainEnabled && (appModel.fixedAltitude == nil || appModel.locationMethod != .accessoryGPS) {
+                        if let altitude = appModel.terrain.metres {
+                            LabeledContent("Terrain elevation", value: "\(Int(altitude.rounded())) m")
+                        } else if appModel.terrain.unavailable {
+                            Text("Elevation unavailable. Using the original altitude.")
+                        }
+                    }
+                } footer: {
+                    VStack(alignment: .leading) {
+                        Text("When enabled, WrapPin sends the target or up to 24 route samples to Open-Meteo. Only Accessory GPS transmits the estimated ground elevation.")
+                        Link("Open-Meteo · Copernicus DEM", destination: URL(string: "https://open-meteo.com/en/docs/elevation-api")!)
+                    }
                 }
 
                 Section("Device") {
@@ -86,7 +153,7 @@ struct SettingsView: View {
 #endif
                 }
 
-                if !appModel.usesBuiltInTunnel {
+                if appModel.locationMethod == .developer && !appModel.usesBuiltInTunnel {
                     Section {
                         Picker(selection: tunnelHandoffAppBinding) {
                             ForEach(TunnelHandoffApp.allCases) { app in
@@ -134,7 +201,101 @@ struct SettingsView: View {
                     }
                 }
 
-                backgroundIndicatorSection
+                Section {
+                    Button {
+                        do {
+                            let data = try appModel.exportLibraryBackupData()
+                            libraryBackupDocument = LibraryBackupDocument(data: data)
+                            libraryBackupMessage = nil
+                            libraryBackupIsError = false
+                            isExportingLibraryBackup = true
+                        } catch {
+                            libraryBackupMessage = error.localizedDescription
+                            libraryBackupIsError = true
+                        }
+                    } label: {
+                        settingsRowLabel("Export Places & Routes (JSON)", symbol: "square.and.arrow.up")
+                    }
+                    .foregroundStyle(.primary)
+                    .disabled(appModel.favouriteLocations.isEmpty && appModel.favouriteCustomRoutes.isEmpty)
+
+                    Button {
+                        libraryBackupMessage = nil
+                        libraryBackupIsError = false
+                        isImportingLibraryBackup = true
+                    } label: {
+                        settingsRowLabel("Import Places & Routes (JSON)", symbol: "square.and.arrow.down")
+                    }
+                    .foregroundStyle(.primary)
+
+                    if let libraryBackupMessage {
+                        Text(libraryBackupMessage)
+                            .font(.caption)
+                            .foregroundStyle(libraryBackupIsError ? .red : .green)
+                    }
+                } header: {
+                    Text("Backup & Restore")
+                } footer: {
+                    Text("Exports saved places and custom routes as JSON and merges imports without duplicates. Credentials, pairing records, and history are never included.")
+                }
+                .fileExporter(
+                    isPresented: $isExportingLibraryBackup,
+                    document: libraryBackupDocument,
+                    contentType: .json,
+                    defaultFilename: "WrapPin-Backup.json"
+                ) { result in
+                    switch result {
+                    case .success:
+                        libraryBackupMessage = String(localized: "Backup exported.")
+                        libraryBackupIsError = false
+                    case .failure(let error):
+                        libraryBackupMessage = error.localizedDescription
+                        libraryBackupIsError = true
+                    }
+                }
+                .fileImporter(
+                    isPresented: $isImportingLibraryBackup,
+                    allowedContentTypes: [.json],
+                    allowsMultipleSelection: false
+                ) { result in
+                    switch result {
+                    case .success(let urls):
+                        guard let url = urls.first else { return }
+                        let accessed = url.startAccessingSecurityScopedResource()
+                        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+                        do {
+                            let data = try Data(contentsOf: url)
+                            let summary = try appModel.importLibraryBackup(data)
+                            libraryBackupMessage = String(
+                                format: NSLocalizedString("Imported %lld places and %lld routes (skipped %lld duplicates).", comment: ""),
+                                summary.addedPlaces,
+                                summary.addedRoutes,
+                                summary.skippedPlaces + summary.skippedRoutes
+                            )
+                            libraryBackupIsError = false
+                        } catch {
+                            libraryBackupMessage = error.localizedDescription
+                            libraryBackupIsError = true
+                        }
+                    case .failure(let error):
+                        libraryBackupMessage = error.localizedDescription
+                        libraryBackupIsError = true
+                    }
+                }
+
+                if appModel.locationMethod == .developer {
+                    backgroundIndicatorSection
+                } else {
+                    Section("Location Authorization") {
+                        Button {
+                            if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                        } label: {
+                            settingsRowLabel("Open iOS Settings", symbol: "gear")
+                        }
+                        Text("Accessory GPS needs Precise Location. Keep location access enabled while the session runs in the background.")
+                            .foregroundStyle(.secondary)
+                    }
+                }
 
                 Section {
                     Toggle(isOn: anonymousUsageStatisticsBinding) {
@@ -254,6 +415,15 @@ struct SettingsView: View {
             }
         }
         .preferredColorScheme(preferredColorScheme)
+        .fileImporter(isPresented: $isImportingAccessoryCredentials,
+                      allowedContentTypes: [.data], allowsMultipleSelection: true,
+                      onCompletion: importAccessoryCredentials)
+        .confirmationDialog("Remove MFi credentials?", isPresented: $isConfirmingAccessoryCredentialRemoval) {
+            Button("Remove MFi Credentials", role: .destructive) {
+                do { try appModel.removeAccessoryGPSCredentials() }
+                catch { accessoryCredentialError = error.localizedDescription }
+            }
+        }
         .sheet(isPresented: $isShowingDeviceSetup) {
             PairingSetupView()
                 .environment(appModel)
@@ -279,6 +449,87 @@ struct SettingsView: View {
             }
         } message: {
             Text(resetError ?? String(localized: "Please try again."))
+        }
+    }
+
+    private var locationMethodSection: some View {
+        Section {
+            Picker(selection: Binding(get: { appModel.locationMethod }, set: appModel.setLocationMethod)) {
+                ForEach(LocationMethod.allCases, id: \.self) { method in
+                    Text(method.title).tag(method)
+                }
+            } label: {
+                settingsRowLabel("Location Method", symbol: "location.viewfinder")
+            }
+            .disabled(!appModel.canChangeLocationMethod)
+
+            if appModel.isSwitchingMethod {
+                ProgressView("Switching location method…")
+            } else if case .active = appModel.deviceSession.phase {
+                Button {
+                    confirmingSwitch = true
+                } label: {
+                    Label(String(format: NSLocalizedString("Switch to %@", comment: ""), appModel.alternateMethod.title),
+                          systemImage: "arrow.triangle.2.circlepath")
+                }
+                .disabled(!appModel.canSwitchSession)
+                .confirmationDialog("Switch location method?", isPresented: $confirmingSwitch, titleVisibility: .visible) {
+                    Button("Stop and switch") { Task { await appModel.switchActiveMethod() } }
+                } message: {
+                    Text("The old session will stop first. The new method will start at the last confirmed point. Your real location may be visible briefly.")
+                }
+                if !appModel.isReady(for: appModel.alternateMethod) {
+                    Text("Set up both pairing and MFi credentials before switching during a session.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            if let error = appModel.switchError { Text(error).foregroundStyle(.red) }
+
+            if appModel.locationMethod == .accessoryGPS {
+                LabeledContent {
+                    Text(appModel.hasAccessoryGPSCredentials ? String(localized: "Saved on this device") : String(localized: "Not configured"))
+                } label: {
+                    Text("MFi Credentials")
+                }
+                Button("Import MFi Credentials") { isImportingAccessoryCredentials = true }
+                    .disabled(!appModel.canChangeLocationMethod)
+                if appModel.hasAccessoryGPSCredentials {
+                    Button("Remove MFi Credentials", role: .destructive) {
+                        isConfirmingAccessoryCredentialRemoval = true
+                    }
+                    .disabled(!appModel.canChangeLocationMethod)
+                }
+                if let accessoryCredentialError {
+                    Text(accessoryCredentialError)
+                        .foregroundStyle(.red)
+                }
+            }
+        } footer: {
+            if appModel.locationMethod == .accessoryGPS {
+                Text("Select the MFi certificate (.p7b) and signing key (.pk8) together from Files.")
+            }
+        }
+    }
+
+    private func importAccessoryCredentials(_ result: Result<[URL], Error>) {
+        accessoryCredentialError = nil
+        do {
+            let files = try result.get()
+            guard files.count == 2,
+                  let certificate = files.first(where: { $0.pathExtension.lowercased() == "p7b" }),
+                  let key = files.first(where: { $0.pathExtension.lowercased() == "pk8" }) else {
+                accessoryCredentialError = String(localized: "Select the MFi certificate (.p7b) and signing key (.pk8) together from Files.")
+                return
+            }
+            let certificateAccess = certificate.startAccessingSecurityScopedResource()
+            let keyAccess = key.startAccessingSecurityScopedResource()
+            defer {
+                if certificateAccess { certificate.stopAccessingSecurityScopedResource() }
+                if keyAccess { key.stopAccessingSecurityScopedResource() }
+            }
+            try appModel.importAccessoryGPSCredentials(certificate: certificate, privateKey: key)
+        } catch {
+            accessoryCredentialError = error.localizedDescription
         }
     }
 
@@ -584,6 +835,23 @@ struct SettingsView: View {
         } catch {
             resetError = error.localizedDescription
         }
+    }
+}
+
+private struct LibraryBackupDocument: FileDocument {
+    static var readableContentTypes: [UTType] { [.json] }
+    var data: Data
+
+    init(data: Data) {
+        self.data = data
+    }
+
+    init(configuration: ReadConfiguration) throws {
+        self.data = configuration.file.regularFileContents ?? Data()
+    }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: data)
     }
 }
 

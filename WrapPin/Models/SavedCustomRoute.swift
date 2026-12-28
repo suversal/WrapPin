@@ -177,3 +177,33 @@ struct SavedCustomRoute: Codable, Hashable, Identifiable, Sendable {
         return String(localized: "Custom route")
     }
 }
+
+/// Portable JSON backup of saved places and custom routes.
+/// Strictly excludes MFi credentials, pairing records, history, and real locations.
+struct WrapPinLibraryBackup: Codable, Sendable {
+    static let currentVersion = 1
+
+    let version: Int
+    let exportedAt: Date
+    let favourites: [LocationTarget]
+    let favouriteCustomRoutes: [SavedCustomRoute]
+
+    init(
+        version: Int = currentVersion,
+        exportedAt: Date = .now,
+        favourites: [LocationTarget],
+        favouriteCustomRoutes: [SavedCustomRoute]
+    ) {
+        self.version = version
+        self.exportedAt = exportedAt
+        self.favourites = favourites
+        self.favouriteCustomRoutes = favouriteCustomRoutes
+    }
+}
+
+struct LibraryBackupImportSummary: Equatable, Sendable {
+    let addedPlaces: Int
+    let skippedPlaces: Int
+    let addedRoutes: Int
+    let skippedRoutes: Int
+}

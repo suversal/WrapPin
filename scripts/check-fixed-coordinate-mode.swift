@@ -29,6 +29,13 @@ struct FixedCoordinateModeCheck {
         )
         precondition(FixedCoordinateMode.recommended(for: overseas) == .wgs84)
         precondition(FixedCoordinateTransform.coordinates(for: overseas, mode: .wgs84) == SimulationCoordinates(overseas))
+        for (lat, lon) in [(22.3193, 114.1694), (22.195, 113.543), (25.033, 121.5654), (37.5665, 126.978)] {
+            let target = LocationTarget(name: "", subtitle: "", latitude: lat, longitude: lon)
+            precondition(FixedCoordinateMode.recommended(for: target) == .wgs84)
+        }
+        let knownWGS84 = LocationTarget(name: "", subtitle: "", latitude: suzhou.latitude,
+                                        longitude: suzhou.longitude, coordinatesAreWGS84: true)
+        precondition(FixedCoordinateMode.recommended(for: knownWGS84) == .wgs84)
 
         let recovery = SessionRecoveryRecord.fixed(at: suzhou, mode: .gcj02)
         let encoded = try! JSONEncoder().encode(recovery)

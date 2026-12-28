@@ -6,6 +6,16 @@ import SwiftUI
 import UIKit
 
 struct ConnectionHealthView: View {
+    static var readsSourceOnLaunch: Bool {
+#if DEBUG
+        ProcessInfo.processInfo.arguments.contains("--read-location-source")
+#else
+        false
+#endif
+    }
+
+    @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(AppModel.self) private var appModel
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var diagnostics = ConnectionDiagnosticsCoordinator()
@@ -21,29 +31,31 @@ struct ConnectionHealthView: View {
     var body: some View {
         List {
             Section("Connection Health") {
+                if !usesAccessory {
 #if WRAPPIN_TUNNEL_EDITION
-                if appModel.usesBuiltInTunnel {
+                    if appModel.usesBuiltInTunnel {
+                        healthRow(
+                            title: String(localized: "Built-in VPN"),
+                            value: builtInTunnelStatus,
+                            symbol: builtInTunnel.status == .connected ? "checkmark.circle.fill" : "questionmark.circle",
+                            color: builtInTunnel.status == .connected ? .green : .secondary
+                        )
+                    }
+#endif
                     healthRow(
-                        title: String(localized: "Built-in VPN"),
-                        value: builtInTunnelStatus,
-                        symbol: builtInTunnel.status == .connected ? "checkmark.circle.fill" : "questionmark.circle",
-                        color: builtInTunnel.status == .connected ? .green : .secondary
+                        title: String(localized: "Pairing"),
+                        value: pairingValue,
+                        symbol: pairingSymbol,
+                        color: pairingColor
+                    )
+
+                    healthRow(
+                        title: String(localized: "Device Tunnel"),
+                        value: localDevVPNValue,
+                        symbol: localDevVPNSymbol,
+                        color: localDevVPNColor
                     )
                 }
-#endif
-                healthRow(
-                    title: String(localized: "Pairing"),
-                    value: pairingValue,
-                    symbol: pairingSymbol,
-                    color: pairingColor
-                )
-
-                healthRow(
-                    title: String(localized: "Device Tunnel"),
-                    value: localDevVPNValue,
-                    symbol: localDevVPNSymbol,
-                    color: localDevVPNColor
-                )
 
                 healthRow(
                     title: String(localized: "Location Session"),
@@ -69,35 +81,13 @@ struct ConnectionHealthView: View {
                 }
             }
 
-            Section {
-                healthRow(
-                    title: String(localized: "Background Session"),
-                    value: backgroundSessionValue,
-                    symbol: backgroundSessionSymbol,
-                    color: backgroundSessionColor
-                )
-                LabeledContent("Location Authorization", value: appModel.deviceSession.backgroundKeepAlive.authorizationTitle)
-                LabeledContent(
-                    "Location Indicator",
-                    value: appModel.deviceSession.backgroundKeepAlive.isBackgroundIndicatorHidden
-                        ? String(localized: "Hide While Active")
-                        : String(localized: "Show While Active")
-                )
-
-                if case .active = appModel.deviceSession.phase,
-                   !appModel.deviceSession.backgroundKeepAlive.started {
-                    Label(
-                        "The current simulation can still work in the foreground, but background continuity is unavailable. Check Location access for WrapPin in Settings.",
-                        systemImage: "exclamationmark.triangle.fill"
-                    )
-                    .font(.subheadline)
-                    .foregroundStyle(.orange)
-                    .accessibilityElement(children: .combine)
-                }
-            } header: {
-                Text("Background Session")
-            } footer: {
-                Text("The indicator status reflects WrapPin's requested behavior during background keep-alive. iOS controls its final appearance.")
+            if usesAccessory {
+#if !targetEnvironment(simulator)
+                accessoryHealth
+                accessoryTimelineSection
+#endif
+            } else {
+                developerBackgroundHealth
             }
 
             Section("Restoration") {
@@ -115,114 +105,69 @@ struct ConnectionHealthView: View {
                 }
             }
 
-            if let activeTarget {
-                Section {
-                    Button {
-                        if locationProbe.isRunning {
-                            locationProbe.stop()
-                            probedTarget = nil
-                            probedSimulationCoordinates = nil
-                        } else {
-                            probedTarget = activeTarget
-                            probedSimulationCoordinates = appModel.deviceSession.activeSimulationCoordinates
-                            locationProbe.start()
-                        }
-                    } label: {
-                        Label(
-                            locationProbe.isRunning ? "停止读取定位回调" : "读取原始定位回调",
-                            systemImage: locationProbe.isRunning ? "stop.circle" : "location.magnifyingglass"
-                        )
+            Section {
+                Button {
+                    if locationProbe.isRunning {
+                        locationProbe.stop()
+                        probedTarget = nil
+                        probedSimulationCoordinates = nil
+                    } else {
+                        probedTarget = activeTarget
+                        probedSimulationCoordinates = appModel.deviceSession.activeSimulationCoordinates
+                        locationProbe.start()
                     }
+                } label: {
+                    Label(
+                        locationProbe.isRunning ? "停止读取定位回调" : "读取原始定位回调",
+                        systemImage: locationProbe.isRunning ? "stop.circle" : "location.magnifyingglass"
+                    )
+                }
 
-                    if let probedTarget, let probedSimulationCoordinates {
-                        LabeledContent("地图选点", value: formattedCoordinates(
-                            latitude: probedTarget.latitude,
-                            longitude: probedTarget.longitude
-                        ))
+                if let probedTarget {
+                    LabeledContent("地图选点", value: formattedCoordinates(
+                        latitude: probedTarget.latitude,
+                        longitude: probedTarget.longitude
+                    ))
+                    if let probedSimulationCoordinates {
                         LabeledContent("模拟目标", value: formattedCoordinates(
                             latitude: probedSimulationCoordinates.latitude,
                             longitude: probedSimulationCoordinates.longitude
                         ))
-
-                        if let sample = locationProbe.sample {
-                            LabeledContent("定位回调", value: formattedCoordinates(
-                                latitude: sample.latitude,
-                                longitude: sample.longitude
-                            ))
-                            LabeledContent("数值距离", value: formattedDistance(
-                                target: probedSimulationCoordinates,
-                                sample: sample
-                            ))
-                            LabeledContent("水平精度", value: String(format: "%.0f m", sample.horizontalAccuracy))
-                            LabeledContent("回调时间", value: sample.timestamp.formatted(
-                                date: .omitted,
-                                time: .standard
-                            ))
-                            LabeledContent("软件模拟标记", value: simulatedSourceValue(sample))
-                        } else if let message = locationProbe.message {
-                            Text(message)
-                                .foregroundStyle(.orange)
-                        } else {
-                            Text("正在获取新的定位回调，最多等待 15 秒…")
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                } header: {
-                    Text("定位精度调研")
-                } footer: {
-                    Text("使用独立定位读取器获取新的 Core Location 回调，关闭页面即清除。数值距离不能单独证明 Apple 地图蓝点的显示坐标。")
-                }
-            }
-
-            Section {
-                Button {
-                    Task { await runConnectionCheck() }
-                } label: {
-                    HStack {
-                        Label("Run Connection Check", systemImage: "stethoscope")
-                        Spacer()
-                        if diagnostics.state == .running {
-                            ProgressView()
-                        }
                     }
                 }
-                .disabled(diagnostics.state == .running)
 
-                if let resultMessage {
-                    Label(resultMessage, systemImage: resultSymbol)
-                        .font(.subheadline)
-                        .foregroundStyle(resultColor)
-                }
-
-                if let lastFailureMessage = appModel.deviceSession.lastFailureMessage {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Label("Last session error", systemImage: "exclamationmark.triangle.fill")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.orange)
-                        Text(lastFailureMessage)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Text("Check the selected tunnel app, then run the connection check or try starting the location again.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                if let sample = locationProbe.sample {
+                    LabeledContent("定位回调", value: formattedCoordinates(
+                        latitude: sample.latitude,
+                        longitude: sample.longitude
+                    ))
+                    if let probedSimulationCoordinates {
+                        LabeledContent("数值距离", value: formattedDistance(
+                            target: probedSimulationCoordinates,
+                            sample: sample
+                        ))
                     }
-                    .accessibilityElement(children: .combine)
-                }
-
-                if let lastChecked = diagnostics.lastChecked {
-                    LabeledContent(
-                        "Last checked",
-                        value: lastChecked.formatted(date: .omitted, time: .shortened)
-                    )
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    LabeledContent("水平精度", value: String(format: "%.0f m", sample.horizontalAccuracy))
+                    LabeledContent("回调时间", value: sample.timestamp.formatted(
+                        date: .omitted,
+                        time: .standard
+                    ))
+                    LabeledContent("软件模拟标记", value: sourceFlagValue(sample.isSimulatedBySoftware))
+                    LabeledContent("外设来源标记", value: sourceFlagValue(sample.isProducedByAccessory))
+                } else if let message = locationProbe.message {
+                    Text(message)
+                        .foregroundStyle(.orange)
+                } else if locationProbe.isRunning {
+                    Text("正在获取新的定位回调，最多等待 15 秒…")
+                        .foregroundStyle(.secondary)
                 }
             } header: {
-                Text("Connection Check")
+                Text("定位精度调研")
             } footer: {
-                Text("This checks the saved pairing record and whether the paired iPhone is reachable through a compatible device tunnel. It cannot inspect another app's VPN switch or change your location.")
+                Text("使用独立定位读取器获取新的 Core Location 回调，关闭页面即清除。数值距离不能单独证明 Apple 地图蓝点的显示坐标。")
             }
+
+            if !usesAccessory { tunnelCheck }
 
             Section {
                 Button {
@@ -241,37 +186,26 @@ struct ConnectionHealthView: View {
                 Text("Copies a status-only report you can paste into a bug report. It never includes locations, searches, pairing records, PINs, device names or error text.")
             }
 
-            Section("Other VPNs") {
-                Text("Another VPN may affect local device connections. Keep a compatible device tunnel enabled when starting a location session; a regular proxy alone may not work.")
-                if appModel.usesBuiltInTunnel {
-                    Text("WrapPin uses its built-in device tunnel. If another VPN is active, stop it before testing this tunnel.")
-                        .foregroundStyle(.secondary)
-                } else if TunnelHandoffPolicy.recommendsWiFiWhenUnavailable(for: appModel.tunnelHandoffApp) {
-                    Text(
-                        String(
-                            format: NSLocalizedString("%@ on mobile data may not expose the device connection WrapPin needs. Use Wi-Fi if the connection check fails.", comment: ""),
-                            appModel.tunnelHandoffApp.title
-                        )
-                    )
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            Section("Help") {
-                Button {
-                    isShowingDeviceSetup = true
-                } label: {
-                    Label("Pairing & Connection", systemImage: "iphone.and.arrow.forward")
-                }
-                .foregroundStyle(.primary)
-
-                if !appModel.usesBuiltInTunnel {
-                    TunnelAppButton()
-                }
-            }
+            if !usesAccessory { tunnelHelp }
         }
         .navigationTitle("Connection Health")
         .navigationBarTitleDisplayMode(.inline)
+#if DEBUG
+        .task {
+            guard ProcessInfo.processInfo.arguments.contains("--read-location-source") else { return }
+            locationProbe.start()
+        }
+        .onChange(of: locationProbe.isRunning) { _, isRunning in
+            guard ProcessInfo.processInfo.arguments.contains("--read-location-source"), !isRunning else { return }
+            if let sample = locationProbe.sample {
+                let software = sample.isSimulatedBySoftware.map { String($0) } ?? "unavailable"
+                let accessory = sample.isProducedByAccessory.map { String($0) } ?? "unavailable"
+                print("Location source: software=\(software) accessory=\(accessory)")
+            } else if let message = locationProbe.message {
+                print("Location source unavailable: \(message)")
+            }
+        }
+#endif
 #if WRAPPIN_TUNNEL_EDITION
         .task { await builtInTunnel.refresh() }
 #endif
@@ -307,9 +241,9 @@ struct ConnectionHealthView: View {
         return String(format: "%.0f m", targetLocation.distance(from: receivedLocation))
     }
 
-    private func simulatedSourceValue(_ sample: LocationDiagnosticSample) -> String {
-        guard let isSimulated = sample.isSimulatedBySoftware else { return "未提供" }
-        return isSimulated ? "是" : "否"
+    private func sourceFlagValue(_ flag: Bool?) -> String {
+        guard let flag else { return String(localized: "未提供") }
+        return flag ? String(localized: "是") : String(localized: "否")
     }
 
     private var coordinatesValue: String {
@@ -395,8 +329,197 @@ struct ConnectionHealthView: View {
         }
     }
 
+    private var developerBackgroundHealth: some View {
+        Section {
+            healthRow(
+                title: String(localized: "Background Session"),
+                value: backgroundSessionValue,
+                symbol: backgroundSessionSymbol,
+                color: backgroundSessionColor
+            )
+            LabeledContent("Location Authorization", value: appModel.deviceSession.backgroundKeepAlive.authorizationTitle)
+            LabeledContent(
+                "Location Indicator",
+                value: appModel.deviceSession.backgroundKeepAlive.isBackgroundIndicatorHidden
+                    ? String(localized: "Hide While Active")
+                    : String(localized: "Show While Active")
+            )
+
+            if case .active = appModel.deviceSession.phase,
+               !appModel.deviceSession.backgroundKeepAlive.started {
+                Label(
+                    "The current simulation can still work in the foreground, but background continuity is unavailable. Check Location access for WrapPin in Settings.",
+                    systemImage: "exclamationmark.triangle.fill"
+                )
+                .font(.subheadline)
+                .foregroundStyle(.orange)
+                .accessibilityElement(children: .combine)
+            }
+        } header: {
+            Text("Background Session")
+        } footer: {
+            Text("The indicator status reflects WrapPin's requested behavior during background keep-alive. iOS controls its final appearance.")
+        }
+    }
+
+    private var tunnelCheck: some View {
+        Section {
+            Button {
+                Task { await runConnectionCheck() }
+            } label: {
+                HStack {
+                    Label("Run Connection Check", systemImage: "stethoscope")
+                    Spacer()
+                    if diagnostics.state == .running {
+                        ProgressView()
+                    }
+                }
+            }
+            .disabled(diagnostics.state == .running)
+
+            if let resultMessage {
+                Label(resultMessage, systemImage: resultSymbol)
+                    .font(.subheadline)
+                    .foregroundStyle(resultColor)
+            }
+
+            if let lastFailureMessage = appModel.deviceSession.lastFailureMessage {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("Last session error", systemImage: "exclamationmark.triangle.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.orange)
+                    Text(lastFailureMessage)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("Check the selected tunnel app, then run the connection check or try starting the location again.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .accessibilityElement(children: .combine)
+            }
+
+            if let lastChecked = diagnostics.lastChecked {
+                LabeledContent(
+                    "Last checked",
+                    value: lastChecked.formatted(date: .omitted, time: .shortened)
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+        } header: {
+            Text("Connection Check")
+        } footer: {
+            Text("This checks the saved pairing record and whether the paired iPhone is reachable through a compatible device tunnel. It cannot inspect another app's VPN switch or change your location.")
+        }
+    }
+
+    @ViewBuilder private var tunnelHelp: some View {
+        Section("Other VPNs") {
+            Text("Another VPN may affect local device connections. Keep a compatible device tunnel enabled when starting a location session; a regular proxy alone may not work.")
+            if appModel.usesBuiltInTunnel {
+                Text("WrapPin uses its built-in device tunnel. If another VPN is active, stop it before testing this tunnel.")
+                    .foregroundStyle(.secondary)
+            } else if TunnelHandoffPolicy.recommendsWiFiWhenUnavailable(for: appModel.tunnelHandoffApp) {
+                Text(
+                    String(
+                        format: NSLocalizedString("%@ on mobile data may not expose the device connection WrapPin needs. Use Wi-Fi if the connection check fails.", comment: ""),
+                        appModel.tunnelHandoffApp.title
+                    )
+                )
+                    .foregroundStyle(.secondary)
+            }
+        }
+
+        Section("Help") {
+            Button {
+                isShowingDeviceSetup = true
+            } label: {
+                Label("Pairing & Connection", systemImage: "iphone.and.arrow.forward")
+            }
+            .foregroundStyle(.primary)
+
+            if !appModel.usesBuiltInTunnel {
+                TunnelAppButton()
+            }
+        }
+    }
+
+    private var usesAccessory: Bool { appModel.locationMethod == .accessoryGPS }
+
+#if !targetEnvironment(simulator)
+    private var accessoryHealth: some View {
+        let session = appModel.deviceSession.accessorySession
+        let probe = session?.probe ?? locationProbe
+        return Section("Accessory GPS") {
+            LabeledContent("Background Session", value: probe.backgroundActive
+                ? String(localized: "Active") : String(localized: "Inactive"))
+            LabeledContent("Location Authorization", value: probe.authorizationTitle)
+            if probe.hasLocationAccess {
+                LabeledContent("Location accuracy", value: probe.hasPreciseLocation
+                    ? String(localized: "Precise") : String(localized: "Approximate"))
+            }
+            if !probe.hasLocationAccess || !probe.hasPreciseLocation {
+                Button("Open Settings") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                }
+            }
+            if let session {
+                LabeledContent("Accessory subscription", value: session.subscribed
+                    ? String(localized: "Active") : String(localized: "Inactive"))
+                LabeledContent("Location verification", value: session.trackingStatus)
+                LabeledContent("Consecutive mismatches", value: String(session.consecutiveMisses))
+                LabeledContent("Silent refreshes", value: String(session.silentRefreshCount))
+                if let retryAt = session.retryAt {
+                    LabeledContent("Next reconnect") { Text(retryAt, style: .time) }
+                }
+                if let error = session.targetError {
+                    LabeledContent("Distance to requested point", value: String(format: "%.1f m", error))
+                }
+                if let sample = probe.sample {
+                    LabeledContent("Horizontal uncertainty", value: String(format: "%.1f m", sample.horizontalAccuracy))
+                    LabeledContent("Last system update", value: sample.timestamp.formatted(date: .omitted, time: .standard))
+                }
+                if let date = session.lastMatchAt {
+                    LabeledContent("Last confirmed fix", value: date.formatted(date: .omitted, time: .standard))
+                }
+                if let reason = session.lastRecoveryReason {
+                    LabeledContent("Last recovery reason", value: reason)
+                }
+                LabeledContent("Reconnect attempts", value: String(session.retryCount))
+                if let issue = session.confirmationIssue { Text(issue.description) }
+            } else if appModel.deviceSession.lastAccessoryReport != nil {
+                LabeledContent("Reconnect attempts", value: String(appModel.deviceSession.lastAccessoryRetries))
+            }
+            if let error = appModel.deviceSession.lastFailureMessage {
+                Text(error).foregroundStyle(.orange)
+            }
+        }
+        .id(scenePhase)
+    }
+
+    @ViewBuilder
+    private var accessoryTimelineSection: some View {
+        let events = appModel.deviceSession.accessoryTimeline
+        if !events.isEmpty {
+            Section {
+                DisclosureGroup(String(format: NSLocalizedString("Protocol timeline (%lld)", comment: ""), events.count)) {
+                    ForEach(events.reversed().prefix(25)) { event in
+                        Text(verbatim: event.formattedLine)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            } footer: {
+                Text("Status-only event log for the latest accessory session. Coordinates and credentials are never recorded.")
+            }
+        }
+    }
+#endif
+
     private var sessionValue: String {
-        switch appModel.deviceSession.phase {
+        if let status = appModel.deviceSession.accessoryStatus { return status }
+        return switch appModel.deviceSession.phase {
         case .idle: String(localized: "Inactive")
         case .openingLocalDevVPN: String(localized: "Opening tunnel app")
         case .discovering: String(localized: "Finding this iPhone")
@@ -408,7 +531,8 @@ struct ConnectionHealthView: View {
     }
 
     private var sessionSymbol: String {
-        switch appModel.deviceSession.phase {
+        if appModel.deviceSession.isWaitingForAccessoryLocation { return "clock" }
+        return switch appModel.deviceSession.phase {
         case .idle: "pause.circle"
         case .openingLocalDevVPN, .discovering, .connecting: "arrow.triangle.2.circlepath"
         case .active: "location.circle.fill"
@@ -418,7 +542,8 @@ struct ConnectionHealthView: View {
     }
 
     private var sessionColor: Color {
-        switch appModel.deviceSession.phase {
+        if appModel.deviceSession.isWaitingForAccessoryLocation { return .orange }
+        return switch appModel.deviceSession.phase {
         case .idle: .secondary
         case .openingLocalDevVPN, .discovering, .connecting, .stopping: .blue
         case .active: .green
@@ -532,6 +657,32 @@ struct ConnectionHealthView: View {
             ?? String(localized: "Unknown")
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
             ?? String(localized: "Unknown")
+#if !targetEnvironment(simulator)
+        if usesAccessory {
+            let session = appModel.deviceSession.accessorySession
+            let probe = session?.probe ?? locationProbe
+            let recentEvents = appModel.deviceSession.accessoryTimeline.suffix(15).map(\.formattedLine).joined(separator: "\n")
+            return """
+            WrapPin Diagnostics
+            App: \(appVersion) (\(build))
+            iOS: \(UIDevice.current.systemVersion)
+            Method: Accessory GPS
+            Session: \(sessionValue)
+            Background request active: \(probe.backgroundActive)
+            Authorization: \(probe.authorizationTitle)
+            Precise: \(probe.hasLocationAccess && probe.hasPreciseLocation)
+            Last update: \(probe.sample?.timestamp.formatted(date: .omitted, time: .standard) ?? "None")
+            Last confirmed: \(session?.lastMatchAt?.formatted(date: .omitted, time: .standard) ?? "None")
+            Readback: \(appModel.deviceSession.accessoryReadbackReport ?? "None")
+            Reconnect attempts: \(session?.retryCount ?? appModel.deviceSession.lastAccessoryRetries)
+            Failure stage: \(appModel.deviceSession.lastFailureStage?.rawValue ?? "None")
+            Restoration: \(appModel.deviceSession.restorationStatus)
+            Timeline (latest):
+            \(recentEvents.isEmpty ? "None" : recentEvents)
+            Location data: Not included
+            """
+        }
+#endif
         let checked = diagnostics.lastChecked?.formatted(date: .numeric, time: .standard)
             ?? String(localized: "Not run")
 

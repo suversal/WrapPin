@@ -10,6 +10,8 @@ struct SessionRecoveryRecord: Codable, Equatable {
     var kind: Kind
     var lastReportedLocation: LocationTarget
     var destination: LocationTarget?
+    // Older records were created by the developer location service.
+    var locationMethod: LocationMethod? = nil
     // Kept under its original persisted name for backward compatibility.
     // The selected mode now applies to fixed, walking, and driving sessions.
     var fixedCoordinateMode: FixedCoordinateMode?
