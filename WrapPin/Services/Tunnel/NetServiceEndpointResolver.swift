@@ -4,8 +4,13 @@ import Foundation
 enum NetServiceEndpointResolver {
     static func preferredHost(
         from addresses: [Data]?,
-        fallback: String
+        fallback: String,
+        tunnelApp: TunnelHandoffApp
     ) -> (host: String, usedFallback: Bool) {
+        // Shadowrocket reflects a single /32. A different 10.7.0.x Bonjour
+        // address can accept TCP while bypassing that device route entirely.
+        if tunnelApp == .shadowrocket { return (fallback, true) }
+
         // Remote pairing is performed from the iPhone itself through
         // LocalDevVPN. Bonjour can also advertise the Mac-facing USB/Wi-Fi
         // address (for example 169.254.x.x). That endpoint accepts TCP but

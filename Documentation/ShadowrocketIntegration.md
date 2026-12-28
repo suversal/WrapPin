@@ -19,3 +19,11 @@ With the switch on, connections to `10.7.0.1` enter Shadowrocket's tunnel and co
 4. After Shadowrocket connects, return to WrapPin manually; WrapPin keeps checking the connection.
 
 If the check fails on mobile data, verify on Wi-Fi first. WrapPin can only check whether the paired-device channel is reachable; it cannot read Shadowrocket's VPN switch.
+
+## Connection check passes but a location session fails
+
+If diagnostics show both `pairVerification` and `idevice Socket 1: io UnexpectedEof`, the connection closed while WrapPin was reading a pairing response. This alone does not establish that the pairing file is invalid. In 1.0.29 (108), the check matched the device announcement and tested TCP reachability. A reachable port can still fail to return a handshake.
+
+1. Keep the pairing file. In Shadowrocket, open Settings → Other and check the **Include Route 10.7.0.1/32** switch. A TUN route in a configuration file does not confirm the switch is on.
+2. Connect to Wi-Fi, reconnect Shadowrocket, then run the connection check and start a location session in WrapPin.
+3. If it still disconnects, switch to LocalDevVPN and connect using the same pairing file. If only Shadowrocket fails, check its tunnel settings first. Include the failure stage and error type for both attempts in your report. Keep the pairing file private.

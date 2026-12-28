@@ -1,5 +1,4 @@
 import Foundation
-import Network
 import Observation
 import WrapPinPairingFFI
 
@@ -19,8 +18,8 @@ final class ConnectionDiagnosticsCoordinator: NSObject {
     private var timeoutTask: Task<Void, Never>?
     private var sawNonMatchingService = false
     private var sawMatchingUnreachableService = false
-    private var serviceProbeConnection: NWConnection?
-    private var serviceProbeTimeout: Task<Void, Never>?
+    private var probeID: UUID?
+    private var tunnelApp: TunnelHandoffApp = .localDevVPN
     private let serviceProbeQueue = DispatchQueue(
         label: "com.suversal.wrappin.diagnostics-probe",
         qos: .userInitiated
@@ -62,6 +61,7 @@ final class ConnectionDiagnosticsCoordinator: NSObject {
         finish(.failed("Device tunnel reachability can only be checked on a physical iPhone."))
 #else
         self.pairingRecord = pairingRecord
+        tunnelApp = tunnelHandoffApp
         sawNonMatchingService = false
         sawMatchingUnreachableService = false
         state = .running
@@ -74,7 +74,9 @@ final class ConnectionDiagnosticsCoordinator: NSObject {
 
             if self.sawMatchingUnreachableService {
                 self.finish(.failed(
-                    "The paired iPhone was announced, but its tunnel address was not reachable. Reconnect the selected tunnel and check its device and tunnel IP settings."
+                    tunnelHandoffApp == .shadowrocket
+                        ? "In Shadowrocket, open Settings → Other and enable Include Route 10.7.0.1/32. Reconnect on Wi-Fi and retry. If it still fails, try LocalDevVPN with the same pairing file."
+                        : "The paired iPhone was found, but the pairing handshake failed. Check the device tunnel and reconnect."
                 ))
             } else if self.sawNonMatchingService {
                 self.finish(.failed(
@@ -97,11 +99,7 @@ final class ConnectionDiagnosticsCoordinator: NSObject {
     private func cancel(resetState: Bool) {
         timeoutTask?.cancel()
         timeoutTask = nil
-        serviceProbeTimeout?.cancel()
-        serviceProbeTimeout = nil
-        serviceProbeConnection?.stateUpdateHandler = nil
-        serviceProbeConnection?.cancel()
-        serviceProbeConnection = nil
+        probeID = nil
         browser.stop()
 
         for service in discoveredServices {
@@ -177,96 +175,29 @@ final class ConnectionDiagnosticsCoordinator: NSObject {
     }
 
     private func probe(_ service: NetService) {
-        guard serviceProbeConnection == nil else { return }
-        guard
-            service.port <= Int(UInt16.max),
-            let port = NWEndpoint.Port(rawValue: UInt16(service.port))
-        else {
-            sawMatchingUnreachableService = true
-            return
-        }
-
+        guard probeID == nil else { return }
         let endpoint = NetServiceEndpointResolver.preferredHost(
             from: service.addresses,
-            fallback: "10.7.0.1"
+            fallback: "10.7.0.1",
+            tunnelApp: tunnelApp
         )
-        probe(
-            host: endpoint.host,
-            port: port,
-            fallbackHost: endpoint.usedFallback || endpoint.host == "10.7.0.1"
-                ? nil
-                : "10.7.0.1"
-        )
-    }
-
-    private func probe(
-        host: String,
-        port: NWEndpoint.Port,
-        fallbackHost: String?
-    ) {
-        guard serviceProbeConnection == nil else { return }
-
-        let connection = NWConnection(host: NWEndpoint.Host(host), port: port, using: .tcp)
-        serviceProbeConnection = connection
-        connection.stateUpdateHandler = { [weak self, weak connection] connectionState in
-            guard let connection else { return }
-            switch connectionState {
-            case .ready:
-                Task { @MainActor [weak self] in
-                    self?.finishProbe(
-                        connection,
-                        reachable: true,
-                        port: port,
-                        fallbackHost: fallbackHost
-                    )
+        let id = UUID()
+        probeID = id
+        let port = UInt16(service.port)
+        // A proxy can accept TCP without forwarding the pairing protocol.
+        // Keep the bounded, credential-free native probe off the main thread.
+        serviceProbeQueue.async { [weak self] in
+            let reachable = wp_probe_pairing_service(endpoint.host, port) == 1
+                || (!endpoint.usedFallback && wp_probe_pairing_service("10.7.0.1", port) == 1)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.probeID == id, self.state == .running else { return }
+                self.probeID = nil
+                if reachable {
+                    self.finish(.passed("The device tunnel returned a pairing handshake. The iPhone verifies the saved pairing when a location session starts."))
+                } else {
+                    self.sawMatchingUnreachableService = true
                 }
-            case .failed:
-                Task { @MainActor [weak self] in
-                    self?.finishProbe(
-                        connection,
-                        reachable: false,
-                        port: port,
-                        fallbackHost: fallbackHost
-                    )
-                }
-            case .setup, .waiting, .preparing, .cancelled:
-                break
-            @unknown default:
-                break
             }
-        }
-        serviceProbeTimeout = Task { @MainActor [weak self, weak connection] in
-            try? await Task.sleep(for: .seconds(2))
-            guard !Task.isCancelled, let self, let connection else { return }
-            self.finishProbe(
-                connection,
-                reachable: false,
-                port: port,
-                fallbackHost: fallbackHost
-            )
-        }
-        connection.start(queue: serviceProbeQueue)
-    }
-
-    private func finishProbe(
-        _ connection: NWConnection,
-        reachable: Bool,
-        port: NWEndpoint.Port,
-        fallbackHost: String?
-    ) {
-        guard serviceProbeConnection === connection else { return }
-        serviceProbeTimeout?.cancel()
-        serviceProbeTimeout = nil
-        serviceProbeConnection = nil
-        connection.stateUpdateHandler = nil
-        connection.cancel()
-
-        if reachable {
-            finish(.passed("The pairing record matches this iPhone and it is reachable through the device tunnel. The iPhone verifies the pairing itself when a location session starts."))
-        } else if let fallbackHost {
-            probe(host: fallbackHost, port: port, fallbackHost: nil)
-        } else {
-            sawMatchingUnreachableService = true
         }
     }
 

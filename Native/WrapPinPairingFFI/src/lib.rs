@@ -380,6 +380,35 @@ pub unsafe extern "C" fn wp_pairing_record_matches_service(
     matches!(execution, Ok(true)) as i32
 }
 
+/// Run the same initial handshake as a real session, without credentials,
+/// tunnel creation, or location writes. Called off the UI thread.
+/// # Safety
+/// `peer_address` must be a valid NUL-terminated C string or null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wp_probe_pairing_service(
+    peer_address: *const c_char,
+    port: u16,
+) -> i32 {
+    let result = catch_unwind(|| {
+        let host = unsafe { optional_c_string(peer_address, "") };
+        let Ok(ip) = host.parse::<IpAddr>() else {
+            return false;
+        };
+        let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        else {
+            return false;
+        };
+        runtime.block_on(async {
+            let cancelled = Arc::new(AtomicBool::new(false));
+            let probe = open_pairing_channel(SocketAddr::new(ip, port), &cancelled);
+            matches!(timeout(Duration::from_secs(3), probe).await, Ok(Ok(_)))
+        })
+    });
+    matches!(result, Ok(true)) as i32
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn wp_location_session_create() -> *mut LocationSession {
     Box::into_raw(Box::new(LocationSession {
@@ -683,45 +712,14 @@ async fn run_location_session(
         )
     })?;
     let pairing_address = SocketAddr::new(peer_ip, remote_pairing_port);
-    let stream = connection_step(
-        &cancellation,
-        TcpStream::connect(pairing_address),
-        LocationError::recoverable(
-            Stage::VpnConnection,
-            "The device tunnel did not make the iPhone connection available in time.",
-        ),
-        LocationError::recoverable(
-            Stage::VpnConnection,
-            "WrapPin could not reach the iPhone through the device tunnel.",
-        ),
-    )
-    .await?;
-
-    let socket = RpPairingSocket::new(stream);
-    let mut remote_pairing = RemotePairingClient::new(socket, DEFAULT_HOST_NAME);
-    connection_step(
-        &cancellation,
-        remote_pairing.attempt_pair_verify(),
-        LocationError::new(
-            Stage::PairVerification,
-            "The paired iPhone did not respond in time.",
-        ),
-        LocationError::new(
-            Stage::PairVerification,
-            "The iPhone rejected the saved pairing session.",
-        ),
-    )
-    .await?;
-    connection_step(
+    let mut remote_pairing = open_pairing_channel(pairing_address, &cancellation).await?;
+    // Only this step uses the saved identity. Never replay it automatically.
+    pairing_exchange(
         &cancellation,
         remote_pairing.validate_pairing(&mut pairing_file),
         LocationError::new(
             Stage::PairVerification,
-            "Pairing verification took too long.",
-        ),
-        LocationError::new(
-            Stage::PairVerification,
-            "The saved pairing is no longer valid. Reset Device Setup and pair again.",
+            "The saved pairing could not be verified. Check the pairing file for this iPhone.",
         ),
     )
     .await?;
@@ -883,6 +881,94 @@ async fn run_location_session(
     }
 
     await_location_clear(location.clear(), SESSION_TIMEOUT).await
+}
+
+// The initial handshake contains no pairing record. A TCP proxy can accept
+// the connection and close it before the iPhone has even seen the request.
+async fn open_pairing_channel(
+    pairing_address: SocketAddr,
+    cancellation: &Arc<AtomicBool>,
+) -> Result<RemotePairingClient<RpPairingSocket<TcpStream>>, LocationError> {
+    use LocationStage as Stage;
+
+    let mut retried = false;
+    loop {
+        check_location_cancellation(cancellation)?;
+        let stream = connection_step(
+            cancellation,
+            TcpStream::connect(pairing_address),
+            LocationError::recoverable(
+                Stage::VpnConnection,
+                "The device tunnel did not make the iPhone connection available in time.",
+            ),
+            LocationError::recoverable(
+                Stage::VpnConnection,
+                "WrapPin could not reach the iPhone through the device tunnel.",
+            ),
+        )
+        .await?;
+
+        let socket = RpPairingSocket::new(stream);
+        let mut remote_pairing = RemotePairingClient::new(socket, DEFAULT_HOST_NAME);
+        let result = pairing_exchange(
+            cancellation,
+            remote_pairing.attempt_pair_verify(),
+            LocationError::new(
+                Stage::VpnConnection,
+                "The device tunnel did not return a valid pairing handshake. Check the tunnel settings.",
+            ),
+        )
+        .await;
+        match result {
+            Ok(_) => return Ok(remote_pairing),
+            Err(error) if !retried && error.recoverable => {
+                retried = true;
+                drop(remote_pairing);
+                tokio::select! {
+                    _ = sleep(Duration::from_millis(350)) => {}
+                    _ = wait_for_cancellation(Arc::clone(cancellation)) => return Err(LocationError::cancelled()),
+                }
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+async fn pairing_exchange<T>(
+    cancellation: &Arc<AtomicBool>,
+    operation: impl std::future::Future<Output = Result<T, IdeviceError>>,
+    failed: LocationError,
+) -> Result<T, LocationError> {
+    check_location_cancellation(cancellation)?;
+    tokio::select! {
+        outcome = timeout(SESSION_TIMEOUT, operation) => {
+            outcome.map_err(|_| LocationError::new(
+                LocationStage::VpnConnection,
+                "The device tunnel timed out during pairing. Reconnect the tunnel and try again.",
+            ))?.map_err(|error| {
+                if matches!(&error, IdeviceError::Socket(io) if matches!(
+                    io.kind(),
+                    std::io::ErrorKind::UnexpectedEof
+                        | std::io::ErrorKind::ConnectionReset
+                        | std::io::ErrorKind::ConnectionAborted
+                        | std::io::ErrorKind::BrokenPipe
+                )) {
+                    LocationError::recoverable(
+                        LocationStage::VpnConnection,
+                        "The device tunnel disconnected during pairing. Check the tunnel settings and retry.",
+                    ).with_detail(&error)
+                } else if matches!(&error, IdeviceError::Socket(_)) {
+                    LocationError::new(
+                        LocationStage::VpnConnection,
+                        "The device tunnel disconnected during pairing. Check the tunnel settings and retry.",
+                    ).with_detail(&error)
+                } else {
+                    failed.with_detail(&error)
+                }
+            })
+        }
+        _ = wait_for_cancellation(Arc::clone(cancellation)) => Err(LocationError::cancelled()),
+    }
 }
 
 /// Runs one step of connection setup, bounded by the session timeout and
@@ -1083,6 +1169,145 @@ unsafe fn destroy_byte_buffer(pointer: *mut u8, length: usize) {
         unsafe { ptr::write_bytes(pointer, 0, length) };
         let slice = ptr::slice_from_raw_parts_mut(pointer, length);
         unsafe { drop(Box::from_raw(slice)) };
+    }
+}
+
+#[cfg(test)]
+mod handshake_tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    async fn receive_handshake(listener: &TcpListener) -> TcpStream {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut magic = [0; 9];
+        stream.read_exact(&mut magic).await.unwrap();
+        assert_eq!(&magic, b"RPPairing");
+        let mut body = vec![0; stream.read_u16().await.unwrap() as usize];
+        stream.read_exact(&mut body).await.unwrap();
+        let request = String::from_utf8(body).unwrap();
+        assert!(request.contains("attemptPairVerify"));
+        assert!(!request.contains("verifyManualPairing"));
+        stream
+    }
+
+    async fn reply(stream: &mut TcpStream, body: &[u8]) {
+        stream.write_all(b"RPPairing").await.unwrap();
+        stream.write_u16(body.len() as u16).await.unwrap();
+        stream.write_all(body).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn early_eof_reopens_a_fresh_socket_once() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = async {
+            drop(receive_handshake(&listener).await);
+            let mut second = receive_handshake(&listener).await;
+            reply(
+                &mut second,
+                br#"{"response":{"_1":{"handshake":{"_0":{}}}}}"#,
+            )
+            .await;
+        };
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let client = open_pairing_channel(address, &cancelled);
+        timeout(Duration::from_secs(3), async {
+            let (_, result) = tokio::join!(server, client);
+            assert!(result.is_ok());
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn persistent_eof_is_a_recoverable_tunnel_error() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = async {
+            for _ in 0..2 {
+                drop(receive_handshake(&listener).await);
+            }
+        };
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let client = open_pairing_channel(address, &cancelled);
+        timeout(Duration::from_secs(3), async {
+            let (_, result) = tokio::join!(server, client);
+            let error = result.err().unwrap();
+            assert_eq!(error.stage, LocationStage::VpnConnection);
+            assert!(error.recoverable);
+            assert_eq!(
+                error.detail.as_deref(),
+                Some("idevice Socket 1: io UnexpectedEof")
+            );
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn diagnostics_reject_tcp_only_and_accept_a_handshake_without_verification() {
+        for valid in [false, true] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let probe = tokio::task::spawn_blocking(move || unsafe {
+                wp_probe_pairing_service(c"127.0.0.1".as_ptr(), port)
+            });
+            let server = async {
+                if valid {
+                    let mut stream = receive_handshake(&listener).await;
+                    reply(
+                        &mut stream,
+                        br#"{"response":{"_1":{"handshake":{"_0":{}}}}}"#,
+                    )
+                    .await;
+                    // The diagnostic must close without sending an identity.
+                    assert_eq!(stream.read(&mut [0u8; 1]).await.unwrap(), 0);
+                } else {
+                    drop(receive_handshake(&listener).await);
+                    drop(receive_handshake(&listener).await);
+                }
+            };
+            timeout(Duration::from_secs(4), server).await.unwrap();
+            assert_eq!(probe.await.unwrap(), i32::from(valid));
+        }
+    }
+
+    #[tokio::test]
+    async fn invalid_handshake_does_not_trigger_a_retry() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = async {
+            let mut stream = receive_handshake(&listener).await;
+            reply(&mut stream, b"{}").await;
+        };
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let client = open_pairing_channel(address, &cancelled);
+        timeout(Duration::from_secs(2), async {
+            let (_, result) = tokio::join!(server, client);
+            let error = result.err().unwrap();
+            assert_eq!(error.stage, LocationStage::VpnConnection);
+            assert!(!error.recoverable);
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn verification_rejection_remains_terminal() {
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let failure = LocationError::new(LocationStage::PairVerification, "verification failed");
+        let result = pairing_exchange(
+            &cancelled,
+            std::future::ready(Err::<(), _>(IdeviceError::UnexpectedResponse(
+                "private".into(),
+            ))),
+            failure,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(result.stage, LocationStage::PairVerification);
+        assert!(!result.recoverable);
+        assert!(!result.detail.unwrap().contains("private"));
     }
 }
 
