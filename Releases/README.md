@@ -1,5 +1,16 @@
 # WrapPin releases
 
+## WrapPin 1.0.30 — Build 123
+
+Connection checks now require a pairing handshake. The app retries an early disconnect once and uses the dedicated Shadowrocket device route. [Downloads](https://github.com/suversal/WrapPin/releases/tag/v1.0.30) · [Release notes](../Documentation/Release-1.0.30.md) · [Verification](PairingHandshake-build123/测试说明.md) · [Receipt](PairingHandshake-build123/receipt.json).
+
+Xcode 27.2 (27B52). Both Debug simulator builds and Release device archives passed. All 20 native tests passed, including simulated disconnects. The reported iOS 26.6.2 device and Shadowrocket setup remain unverified.
+
+- `WrapPin-Standard-1.0.30-build123-unsigned.ipa`
+  - SHA-256 `ea73936f6dda5d4afaffd85feef581cf06c13a21a293294938ca595deb42baf2`
+- `WrapPin-Tunnel-1.0.30-build123-unsigned.ipa`
+  - SHA-256 `157ffb7f897b07749bbab731cc0e2013e41fbc2b9df666a32d9ef1aeb58e0f1c`
+
 ## WrapPin 1.0.29 — Build 108
 
 Adds Straight line / Walking / Driving road routing to custom routes, fixes closing a custom route preview leaving the destination pinned, and reopens the custom route editor after stopping simulation. [Release notes](../Documentation/Release-1.0.29.zh-CN.md) · [Verification](CustomRoadRoutes-build108/测试说明.md) · [Receipt](CustomRoadRoutes-build108/receipt.json).

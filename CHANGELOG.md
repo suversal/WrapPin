@@ -2,6 +2,11 @@
 
 All notable public changes to WrapPin are recorded here.
 
+## [1.0.30] - 2026-12-28
+
+- Require an initial pairing handshake before reporting a successful connection check. Retry an early disconnect once and distinguish interrupted connections from failed credential verification ([#79](https://github.com/suversal/WrapPin/issues/79)).
+- Use the configured device route `10.7.0.1` for Shadowrocket and explain how to check its route switch. See the [release notes](Documentation/Release-1.0.30.md).
+
 ## [1.0.29] - 2026-11-30
 
 - Add a Straight line / Walking / Driving routing selector to the custom route editor, with multi-route suggestions for 2-point routes, sequential road routing for up to 25 waypoints, and offline-cached saved road routes.
