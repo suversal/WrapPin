@@ -24,7 +24,7 @@ import MapKit
     func stop() { started = false; stops += 1 }
 }
 enum BuildEdition { static let callbackScheme = "wrappin" }
-enum TunnelHandoffApp { case localDevVPN; var launchURL: URL { URL(string: "localdevvpn://")! } }
+enum TunnelHandoffApp { case localDevVPN, shadowrocket; var launchURL: URL { URL(string: "localdevvpn://")! } }
 enum TunnelHandoffPolicy {
     static func offersMobileDataWorkaround(for app: TunnelHandoffApp) -> Bool { true }
     static func recommendsWiFiWhenUnavailable(for app: TunnelHandoffApp) -> Bool { false }
@@ -169,6 +169,29 @@ extension LocalDeviceSessionCoordinator {
     }
 
     @MainActor static func runContinuityChecks() async {
+        // A LAN address in the same subnet must not override Shadowrocket's /32.
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr.s_addr = inet_addr("10.7.0.42")
+        let addresses = [withUnsafeBytes(of: &address) { Data($0) }]
+        let shadowrocket = NetServiceEndpointResolver.preferredHost(
+            from: addresses, fallback: "10.7.0.1", tunnelApp: .shadowrocket)
+        precondition(shadowrocket.host == "10.7.0.1" && shadowrocket.usedFallback)
+        let discovered = NetServiceEndpointResolver.preferredHost(
+            from: addresses, fallback: "10.7.0.1", tunnelApp: .localDevVPN)
+        precondition(discovered.host == "10.7.0.42" && !discovered.usedFallback)
+
+        let startup = LocalDeviceSessionCoordinator.fixture()
+        startup.reconnectPolicy = LocationSessionReconnectPolicy()
+        startup.tunnelHandoffApp = .shadowrocket
+        startup.hasReachedDeviceTunnel = true
+        startup.finishWithFailure(stage: .vpnConnection, code: 3, recoverable: true)
+        precondition(startup.lastFailureDisposition == .recoverable)
+        precondition(startup.mobileDataGuidance == .connectionHelp)
+        precondition(startup.pendingSession != nil && startup.resolvedService == nil)
+        startup.reset()
+
         // The old native run fails; a fresh run reuses the *latest transformed*
         // coordinate, keeps the background request, and reaches active again.
         let resumed = LocalDeviceSessionCoordinator.fixture()

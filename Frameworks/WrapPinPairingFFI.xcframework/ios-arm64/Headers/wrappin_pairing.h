@@ -98,6 +98,10 @@ int32_t wp_pairing_record_matches_service(
     const char *auth_tag
 );
 
+// Blocking (up to 3 seconds). Returns 1 only for a valid initial handshake.
+// Does not use credentials, verify the saved pairing or start a location session.
+int32_t wp_probe_pairing_service(const char *peer_address, uint16_t port);
+
 WPLocationSession *wp_location_session_create(void);
 
 void wp_location_session_cancel(WPLocationSession *session);

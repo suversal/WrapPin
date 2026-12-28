@@ -165,6 +165,8 @@ struct MobileDataGuidanceView: View {
                     format: NSLocalizedString("%@ may not provide the device connection WrapPin needs over mobile data. Connect to Wi-Fi, keep a compatible tunnel on, then return and try again.", comment: ""),
                     tunnelHandoffApp.title
                 )
+            } else if tunnelHandoffApp == .shadowrocket {
+                return String(localized: "In Shadowrocket, open Settings → Other and enable Include Route 10.7.0.1/32. Reconnect on Wi-Fi and retry. If it still fails, try LocalDevVPN with the same pairing file.")
             } else {
                 return String(localized: "Make sure the selected app's tunnel is connected, then try again. Choose mobile data only when you're actually using 4G or 5G.")
             }

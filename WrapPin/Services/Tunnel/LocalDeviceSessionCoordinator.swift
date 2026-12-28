@@ -615,7 +615,8 @@ final class LocalDeviceSessionCoordinator: NSObject {
         guard serviceProbeConnection == nil, serviceProbeRetryTask == nil else { return }
         let endpoint = NetServiceEndpointResolver.preferredHost(
             from: service.addresses,
-            fallback: Self.localDevVPNPeerAddress
+            fallback: Self.localDevVPNPeerAddress,
+            tunnelApp: tunnelHandoffApp
         )
         connectionStage = .verifyingDevice
         verifyServiceIsReachable(RemotePairingService(
