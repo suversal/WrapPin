@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <strong>当前版本：</strong>1.0.29（Build 108） · <strong>最低系统：</strong>iOS/iPadOS 18.0
+  <strong>当前版本：</strong>1.0.30（Build 123） · <strong>最低系统：</strong>iOS/iPadOS 18.0
 </p>
 
 <p align="center">
@@ -44,7 +44,7 @@ WrapPin 是 Sean Howarth 原项目 [Roam Control](https://github.com/seanhowarth
 
 > 请只在你拥有并控制的设备上使用。不要用于欺骗他人、伪造证据、规避安全限制，或违反第三方服务规则。
 
-1.0.29 新增自定义路线「直线连接 / 步行 / 驾车」道路规划切换，修复关闭自定义路线预览残留终点选点问题，并在停止自定义路线模拟后自动回到编辑页。[本版更新说明](Documentation/Release-1.0.29.zh-CN.md)
+1.0.30 修复了配对握手中断时误报配对失效的问题。连接检测会检查握手响应，首次握手断开时自动重试一次。[本版更新说明](Documentation/Release-1.0.30.zh-CN.md)
 
 ## 当前进展
 

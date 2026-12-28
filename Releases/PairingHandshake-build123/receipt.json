@@ -1,0 +1,36 @@
+{
+  "version": "1.0.30",
+  "build": 123,
+  "date": "2026-12-28",
+  "build_timestamp_utc": "2026-12-28T03:44:40Z",
+  "source_commit": "562d1748f24fd43f7fb67923f575da590b6d29e5",
+  "xcode": "27.2 (27B52)",
+  "unsigned": true,
+  "packages": [
+    {
+      "edition": "Standard",
+      "file": "WrapPin-Standard-1.0.30-build123-unsigned.ipa",
+      "bytes": 7318542,
+      "sha256": "ea73936f6dda5d4afaffd85feef581cf06c13a21a293294938ca595deb42baf2",
+      "bundle_id": "com.suversal.wrappin",
+      "archive_files_match": true,
+      "architecture": "arm64"
+    },
+    {
+      "edition": "Tunnel",
+      "file": "WrapPin-Tunnel-1.0.30-build123-unsigned.ipa",
+      "bytes": 7373628,
+      "sha256": "157ffb7f897b07749bbab731cc0e2013e41fbc2b9df666a32d9ef1aeb58e0f1c",
+      "bundle_id": "com.suversal.wrappin.selfsigned",
+      "archive_files_match": true,
+      "architecture": "arm64"
+    }
+  ],
+  "verification": [
+    "Xcode 27.2 Debug simulator builds and unsigned Release device archives for both editions",
+    "20 native tests including TCP-only, early disconnect, persistent EOF, invalid handshake and verification rejection cases",
+    "Swift failure-stage, session continuity, reconnect policy and localization checks",
+    "IPA integrity, archive contents, IDs, build timestamp, architecture, extension layout, license files and unsigned status"
+  ],
+  "physical_device_testing": "Not tested on the reporting iOS 26.6.2 device. End-to-end Shadowrocket testing remains pending."
+}
