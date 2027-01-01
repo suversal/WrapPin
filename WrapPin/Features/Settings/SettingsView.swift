@@ -61,7 +61,24 @@ struct SettingsView: View {
                     .padding(.vertical, 4)
                 }
 
-                if LocationMethod.supportsAccessoryGPS {
+                if LocationMethod.accessoryRestricted {
+                    Section {
+                        LabeledContent("Location Method", value: appModel.locationMethod.title)
+                        Label(LocationMethod.accessoryRestrictionMessage, systemImage: "info.circle")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                        if appModel.needsLocationMethodChange {
+                            Button("Switch to Developer Location") { appModel.setLocationMethod(.developer) }
+                                .disabled(!appModel.canChangeLocationMethod)
+                        }
+                        if appModel.hasAccessoryGPSCredentials {
+                            Button("Remove MFi Credentials", role: .destructive) {
+                                isConfirmingAccessoryCredentialRemoval = true
+                            }
+                            .disabled(!appModel.canChangeLocationMethod)
+                        }
+                    }
+                } else if LocationMethod.supportsAccessoryGPS {
                     locationMethodSection
                     if appModel.locationMethod == .accessoryGPS {
                         Section {
@@ -81,7 +98,7 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    if appModel.locationMethod == .accessoryGPS {
+                    if appModel.locationMethod == .accessoryGPS && LocationMethod.supportsAccessoryGPS {
                         Toggle("Use fixed altitude", isOn: Binding(
                             get: { appModel.fixedAltitude != nil },
                             set: { appModel.fixedAltitude = $0 ? Int((appModel.terrain.metres ?? 0).rounded()) : nil }

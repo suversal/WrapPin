@@ -9,6 +9,22 @@ struct WrapPinApp: App {
     @State private var releaseUpdates = ReleaseUpdateModel()
 
     init() {
+#if os(iOS) && !targetEnvironment(simulator)
+        // Device QA only. Open and close the transport without sending a location.
+        if Bundle.main.bundleIdentifier == "com.suversal.wrappin.accessoryprobe",
+           ProcessInfo.processInfo.arguments.contains("--check-accessory-transport") {
+            let result: String
+            do {
+                let channel = try VirtualAccessoryConnection()
+                channel.close()
+                result = "opened"
+            } catch {
+                result = (error as? AccessorySetupError)?.code ?? "unknown"
+            }
+            try? result.write(to: URL.temporaryDirectory.appending(path: "transport-check.txt"),
+                              atomically: true, encoding: .utf8)
+        }
+#endif
         // App Shortcuts and the interface share this one model.
         let appModel = AppModel()
         _appModel = State(initialValue: appModel)

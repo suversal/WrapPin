@@ -537,7 +537,11 @@ final class MapViewModel: NSObject, MKLocalSearchCompleterDelegate {
 
         let pendingTarget = LocationTarget(
             name: fallbackName,
-            subtitle: String(localized: "Finding nearby address…"),
+            // A point can be used before reverse geocoding completes. Keep a stable
+            // fallback in session records instead of saving a loading message.
+            subtitle: coordinatesAreWGS84 == true
+                ? String(localized: "Entered using coordinates")
+                : String(localized: "Selected from the map"),
             latitude: coordinate.latitude,
             longitude: coordinate.longitude,
             isCustomName: isCustomName,

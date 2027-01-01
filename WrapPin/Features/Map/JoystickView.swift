@@ -6,8 +6,10 @@ struct JoystickView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var expanded = false
     @State private var speed = 5.0
+    @State private var showingSpeedControl = false
     @State private var cruiseVector: CGSize?
     @State private var lastHeadingVector = CGSize(width: 0, height: -40)
+    @State private var liveCoordinate: CLLocationCoordinate2D?
     @GestureState private var vector = CGSize.zero
     let map: MapViewModel
 
@@ -35,13 +37,14 @@ struct JoystickView: View {
     }
 
     private var speedSummary: String {
+        let speedText = speed < 20 ? String(format: "%.1f km/h", speed) : String(format: "%.0f km/h", speed)
         if speed <= 18 {
             let minutesPerKm = 60.0 / speed
             let mins = Int(minutesPerKm)
             let secs = Int(((minutesPerKm - Double(mins)) * 60).rounded()) % 60
-            return String(format: "%d km/h · %d'%02d\"", Int(speed), mins, secs)
+            return String(format: "%@ · %d'%02d\"", speedText, mins, secs)
         }
-        return "\(Int(speed)) km/h"
+        return speedText
     }
 
     var body: some View {
@@ -69,7 +72,7 @@ struct JoystickView: View {
                 }
                 .frame(width: 116, height: 116)
                 .contentShape(Circle())
-                .gesture(DragGesture(minimumDistance: 0).updating($vector) { value, state, _ in
+                .highPriorityGesture(DragGesture(minimumDistance: 0).updating($vector) { value, state, _ in
                     let x = value.location.x - 58, y = value.location.y - 58
                     let scale = max(1, hypot(x, y) / 40)
                     state = CGSize(width: x / scale, height: y / scale)
@@ -108,16 +111,49 @@ struct JoystickView: View {
                 .buttonStyle(.plain)
                 .sensoryFeedback(.impact(weight: .light), trigger: isCruising)
 
-                Menu {
-                    Picker("Simulation speed", selection: $speed) {
-                        ForEach([1.0, 3, 5, 8, 12, 20, 30, 50, 80], id: \.self) { rate in
-                            Text(verbatim: "\(Int(rate)) km/h").tag(rate)
-                        }
-                    }
+                Button {
+                    showingSpeedControl.toggle()
                 } label: {
                     Text(verbatim: "\(speedSummary) ▾")
                         .font(.caption2.bold())
                         .monospacedDigit()
+                }
+                .buttonStyle(.plain)
+                .popover(isPresented: $showingSpeedControl, arrowEdge: .bottom) {
+                    VStack(spacing: 10) {
+                        HStack {
+                            Text("Simulation speed")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Text(verbatim: speedSummary)
+                                .font(.caption.bold())
+                                .monospacedDigit()
+                        }
+                        Slider(value: $speed, in: 1...120)
+                            .tint(.accentColor)
+                        HStack(spacing: 6) {
+                            ForEach([5.0, 10.0, 20.0, 60.0], id: \.self) { preset in
+                                Button {
+                                    speed = preset
+                                } label: {
+                                    Text(verbatim: "\(Int(preset))")
+                                        .font(.caption2.weight(.semibold))
+                                        .monospacedDigit()
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 5)
+                                        .background(
+                                            abs(speed - preset) < 0.25 ? Color.accentColor.opacity(0.2) : Color.primary.opacity(0.08),
+                                            in: Capsule()
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    .padding(14)
+                    .frame(width: 240)
+                    .presentationCompactAdaptation(.popover)
                 }
             }
             Button {
@@ -133,33 +169,45 @@ struct JoystickView: View {
         .onChange(of: scenePhase) {
             if scenePhase != .active && !isCruising { expanded = false }
         }
+        .onChange(of: expanded) { _, isExpanded in
+            if !isExpanded {
+                liveCoordinate = nil
+                showingSpeedControl = false
+            }
+        }
         .onChange(of: model.deviceSession.phase) { _, phase in
             if case .active(let point) = phase {
                 if expanded {
-                    map.selectedLocation = point
-                    map.center(on: point)
+                    if map.selectedLocation?.id != point.id {
+                        map.selectedLocation = point
+                    }
+                    if !isDragging { map.center(on: point) }
                 }
             } else if case .idle = phase {
                 cruiseVector = nil
+                liveCoordinate = nil
             } else if case .stopping = phase {
                 cruiseVector = nil
+                liveCoordinate = nil
             } else if case .failed = phase {
                 cruiseVector = nil
+                liveCoordinate = nil
             }
         }
         .onChange(of: moving) { if !moving { halt() } }
-        .onDisappear { cruiseVector = nil; halt() }
+        .onDisappear { cruiseVector = nil; liveCoordinate = nil; halt() }
         .task(id: moving) {
             guard moving, case .active(let start) = model.deviceSession.phase else { return }
-            var cursor = start.coordinate
+            var cursor = liveCoordinate ?? start.coordinate
             while !Task.isCancelled && moving {
                 let current = activeVector
                 let length = hypot(current.width, current.height)
                 guard length > 4 else { break }
                 let throttle = isCruising && !isDragging ? 1.0 : min(1, length / 40)
-                guard let next = step(from: cursor, east: current.width, north: -current.height,
+                guard let next = step(from: cursor, fallbackTarget: start, east: current.width, north: -current.height,
                                       metres: speed / 3.6 * 0.5 * throttle) else { return }
                 cursor = next
+                liveCoordinate = next
                 try? await Task.sleep(for: .milliseconds(500))
             }
         }
@@ -167,30 +215,40 @@ struct JoystickView: View {
 
     private func halt() {
 #if os(iOS) && !targetEnvironment(simulator)
-        if model.activeFixedCoordinateMode != nil { model.deviceSession.accessorySession?.haltMovement() }
+        model.deviceSession.accessorySession?.haltMovement()
 #endif
     }
 
     private func nudge(_ east: Double, _ north: Double) {
         guard case .active(let start) = model.deviceSession.phase else { return }
-        _ = step(from: start.coordinate, east: east, north: north, metres: speed / 3.6)
+        if let next = step(from: liveCoordinate ?? start.coordinate, fallbackTarget: start,
+                           east: east, north: north, metres: speed / 3.6) {
+            liveCoordinate = next
+        }
     }
 
-    private func step(from start: CLLocationCoordinate2D, east: Double, north: Double,
+    private func step(from start: CLLocationCoordinate2D, fallbackTarget: LocationTarget, east: Double, north: Double,
                       metres: Double) -> CLLocationCoordinate2D? {
         guard (scenePhase == .active || isCruising), !model.deviceSession.isBusy, !model.isStartingLocationSession,
-              !model.isSwitchingMethod, let mode = model.activeFixedCoordinateMode,
+              !model.isSwitchingMethod,
               let point = JoystickStep.move(from: start, east: east, north: north, distance: metres) else { return nil }
+        let mode = model.activeFixedCoordinateMode ?? model.coordinateMode(for: fallbackTarget)
         let target = LocationTarget(name: String(localized: "Joystick"), subtitle: "",
             latitude: point.latitude, longitude: point.longitude, coordinatesAreWGS84: mode == .wgs84)
         let coordinates = FixedCoordinateTransform.coordinates(for: target, mode: mode)
 #if os(iOS) && !targetEnvironment(simulator)
         if model.locationMethod == .accessoryGPS {
             guard model.deviceSession.updateAccessoryRoute(to: target, coordinates: coordinates,
-                arriving: false, onConfirmed: {}) else { return nil }
+                arriving: false, onConfirmed: {
+                    // Update selectedLocation synchronously in the same MainActor tick as phase = .active(target)
+                    // so isShowingActiveTarget stays true without flickering the Stop & Restore button.
+                    map.selectedLocation = target
+                }) else { return nil }
             return point
         }
 #endif
-        return model.deviceSession.updateLocation(target, simulationCoordinates: coordinates) == .updated ? point : nil
+        guard model.deviceSession.updateLocation(target, simulationCoordinates: coordinates) == .updated else { return nil }
+        map.selectedLocation = target
+        return point
     }
 }

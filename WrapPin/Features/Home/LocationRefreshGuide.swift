@@ -2,66 +2,114 @@
 import AVKit
 import SwiftUI
 
-/// Only shown for a user-initiated refresh. No coordinates are rendered.
+/// Guides the user through refreshing iOS Location Services when the system cache stalls.
 struct LocationRefreshGuide: View {
     let session: AccessoryGPSLocationSession
     let stop: () -> Void
     @AppStorage("simulation.refreshSeconds") private var seconds = 15
     @AppStorage("simulation.refreshGuide") private var floating = true
     @State private var video = RefreshVideo()
-    @State private var opening = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             if session.refreshingServices {
-                Text(session.friendlyDiagnosis ?? String(localized: "Target saved for up to 90 seconds. Switch Location Services back on, then return to WrapPin."))
-                    .font(.subheadline)
-                if floating {
-                    GuideSurface(video: video).frame(width: 200, height: 80)
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                if session.servicesOffAt != nil {
+                    Label("Location Services is OFF — turn it back ON in a moment", systemImage: "checkmark.circle.fill")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.green)
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    stepRow(number: "1", text: String(localized: "Go to Settings → Privacy & Security → Location Services"))
+                    stepRow(
+                        number: "2",
+                        text: String(
+                            format: NSLocalizedString("Turn Location Services OFF for about %lld seconds, then turn it back ON", comment: ""),
+                            seconds
+                        )
+                    )
+                    stepRow(number: "3", text: String(localized: "Return to WrapPin to verify automatically (held for 90s)"))
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                HStack(spacing: 8) {
+                    Button {
+                        session.becameActive()
+                    } label: {
+                        Text("Verify again")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+
+                    Button {
+                        Task { await LocationSettingsLink.open() }
+                    } label: {
+                        Label("Settings", systemImage: "gear")
+                    }
+                    .buttonStyle(.bordered)
+
+                    Button("Cancel", action: stop)
+                        .buttonStyle(.bordered)
                 }
             } else {
-                Text(session.friendlyDiagnosis ?? String(localized: "iOS has not switched to the new location yet. Turn Location Services off and back on to clear the system GPS cache."))
-                    .font(.subheadline)
-            }
-            Text(String(format: NSLocalizedString("Settings → Privacy & Security → Location Services. Turn off the main switch for about %lld seconds, then turn it back on.", comment: ""), seconds))
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            HStack(spacing: 8) {
-                if !session.refreshingServices {
+                if let diagnosis = session.friendlyDiagnosis {
+                    Text(diagnosis)
+                        .font(.subheadline)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Text("Refreshing Location Services affects all apps.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                HStack(spacing: 8) {
                     Button {
                         session.beginServicesRefresh()
-                        opening = session.refreshingServices
                     } label: {
-                        Label("Refresh Location Services", systemImage: "location.slash.circle.fill")
+                        Label("Refresh Location Services", systemImage: "arrow.clockwise.circle.fill")
                             .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(.orange)
 
-                    Button("Retry") {
-                        session.retryVerificationNow()
-                    }
-                    .buttonStyle(.bordered)
-                } else {
-                    Button("Verify again") { session.becameActive() }
-                        .buttonStyle(.borderedProminent)
+                    Button("Cancel", action: stop)
+                        .buttonStyle(.bordered)
                 }
-                Button("Cancel", action: stop).buttonStyle(.bordered)
+            }
+        }
+        .background {
+            if floating && session.refreshingServices {
+                GuideSurface(video: video)
+                    .frame(width: 1, height: 1)
+                    .opacity(0.01)
+                    .allowsHitTesting(false)
             }
         }
         .task(id: session.refreshingServices) {
             guard session.refreshingServices else {
-                opening = false
                 video.stop()
                 return
             }
-            opening = true
             if floating { await video.start(session: session, interval: seconds) }
             guard !Task.isCancelled, session.refreshingServices, UIApplication.shared.applicationState == .active else { return }
             await LocationSettingsLink.open()
         }
         .onDisappear { video.stop() }
+    }
+
+    private func stepRow(number: String, text: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Text(number)
+                .font(.caption2.weight(.bold))
+                .foregroundStyle(.orange)
+                .frame(width: 18, height: 18)
+                .background(Color.orange.opacity(0.16), in: Circle())
+            Text(text)
+                .font(.footnote)
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 

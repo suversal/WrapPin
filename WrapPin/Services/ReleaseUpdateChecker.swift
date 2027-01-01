@@ -122,7 +122,9 @@ final class ReleaseUpdateModel {
     }
 
     func checkOnLaunch() async {
-        guard !hasCheckedOnLaunch else { return }
+        // Public releases do not update the separately signed GPS test app.
+        guard Bundle.main.bundleIdentifier != "com.suversal.wrappin.accessoryprobe",
+              !hasCheckedOnLaunch else { return }
         hasCheckedOnLaunch = true
         await checkForUpdates()
     }

@@ -10,16 +10,17 @@ fixture = runpy.run_path(str(root / 'scripts/test-location-continuity.py'))
 services = root / 'WrapPin/Services'
 app = (root / 'WrapPin/App/AppModel.swift').read_text()
 
-def app_method(marker):
-    start = app.index(marker)
+def extract_member(source, marker):
+    start = source.index(marker)
     depth = 0
-    for end in range(app.index('{', start), len(app)):
-        depth += (app[end] == '{') - (app[end] == '}')
+    for end in range(source.index('{', start), len(source)):
+        depth += (source[end] == '{') - (source[end] == '}')
         if not depth:
-            return app[start:end + 1].replace('private func', 'func')
+            return source[start:end + 1].replace('private func', 'func').replace('private var', 'var')
     raise AssertionError(marker)
 
 model = r'''
+    let locationMethod = LocationMethod.accessoryGPS
     static let activeSessionRecoveryKey = "test-route"
     let preferences = UserDefaults(suiteName: "gps-check-\(UUID().uuidString)")!
     var activeSessionRecovery: SessionRecoveryRecord?
@@ -30,8 +31,23 @@ model = r'''
 '''
 for marker in ['    func recordCustomRouteProgress(', '    private func persistActiveSessionRecovery(',
                '    func cancelInterruptedSessionRestoration()']:
-    model += app_method(marker) + '\n'
+    model += extract_member(app, marker) + '\n'
 fakes = fixture['fakes'].replace('    func recordCustomRouteProgress(nextPointIndex: Int, at target: LocationTarget) {}', model)
+# Exercise the card's actual button state with an unresolved dropped pin.
+card = (root / 'WrapPin/Features/Map/LocationSelectionCard.swift').read_text()
+fakes += r'''
+@MainActor struct Selection {
+    let model: AppModel
+    let location: LocationTarget?
+    let isResolvingAddress = true
+    let isPaired = true
+    let usesBuiltInTunnel = false
+    let tunnelHandoffApp = (title: "", unused: false)
+    var sessionPhase: DeviceSessionPhase { model.deviceSession.phase }
+''' + '\n'.join(extract_member(card, '    private var ' + name + ':') for name in [
+    'isActive', 'isShowingActiveTarget', 'canHotRetargetSelectedLocation', 'isWorking',
+    'primaryTitle', 'isPrimaryDisabled'
+]) + '\n}\n'
 probe = (services / 'LocationAccuracyProbe.swift').read_text().split('/// Opt-in')[0]
 wire = (services / 'AccessoryGPSConnection.swift').read_text()
 progress = wire[wire.index('    enum Progress'):wire.index('    private let channel: Virtual')]
@@ -83,6 +99,7 @@ extension UIApplication {
 }
 @MainActor final class AccessoryGPSConnection {
 ''' + progress + r'''
+    static var setupFailure: AccessorySetupError?
     static var connections = 0
     static var delayOne = false
     static var disconnect = false
@@ -109,7 +126,10 @@ extension UIApplication {
     var targetRevision: UInt64 = 0
     var microDriftEnabled = false
     var finished = false
-    init(identity: AccessoryGPSIdentity, target: CLLocationCoordinate2D, altitude: Double) throws { Self.connections += 1 }
+    init(identity: AccessoryGPSIdentity, target: CLLocationCoordinate2D, altitude: Double) throws {
+        if let failure = Self.setupFailure { throw failure }
+        Self.connections += 1
+    }
     func finish() { finished = true }
     func updateTarget(_ c: CLLocationCoordinate2D, revision: UInt64, followsRoute: Bool, resetKalman: Bool = false) {
         targetRevision = revision
@@ -195,6 +215,26 @@ extension WalkingSimulationController {
         let dev = model.deviceSession
         let a = LocationTarget(name: "A", subtitle: "", latitude: 31, longitude: 121)
         let b = LocationTarget(name: "B", subtitle: "", latitude: 31.00025, longitude: 121)
+        for (major, minor, patch, restricted) in [(26, 6, 2, false), (27, 3, 1, false), (27, 4, 0, true), (27, 4, 1, true), (28, 0, 0, true)] {
+            let os = OperatingSystemVersion(majorVersion: major, minorVersion: minor, patchVersion: patch)
+            precondition(LocationMethod.requiresSystemTransportAccess(on: os) == restricted)
+        }
+        for stage in [AccessorySetupError.Stage.restricted, .framework, .clientClass, .interface, .client, .connection, .endpoint, .publish] {
+            let failure = AccessorySetupError(stage)
+            AccessoryGPSConnection.setupFailure = failure
+            dev.startAccessory(identity: identity, target: a, coordinates: SimulationCoordinates(a))
+            let setup = dev.accessorySession!
+            precondition(!setup.canQuickRefreshServices && !setup.canRefreshServices)
+            setup.beginServicesRefresh()
+            precondition(!setup.refreshingServices)
+            try await wait { if case .failed = dev.phase { return true }; return false }
+            precondition(dev.lastFailureMessage == failure.localizedDescription)
+            precondition(dev.accessoryTimeline.last?.name == "accessory_setup_failed")
+            precondition(dev.accessoryTimeline.last?.detail == failure.code)
+            precondition(setup.sentReports == 0 && !dev.isBusy)
+        }
+        AccessoryGPSConnection.setupFailure = nil
+        print("OS version boundaries and eight setup failures: explicit stage, no location settings prompt, no reports")
         LocationAccuracyProbe.denied = true
         dev.startAccessory(identity: identity, target: a, coordinates: SimulationCoordinates(a))
         try await wait { if case .failed = dev.phase { return true }; return false }
@@ -445,6 +485,7 @@ extension WalkingSimulationController {
             LocationAccuracyProbe.read(31, false)
             try await wait { session.confirmationIssue == .notAccessory }
             precondition(!session.canRefreshServices && !session.guidanceVisible)
+            precondition(!session.canQuickRefreshServices && session.friendlyDiagnosis == nil)
             let beforeReads = LocationAccuracyProbe.extraReads
             session.advanceReportTime(2)
             try await wait { LocationAccuracyProbe.extraReads == beforeReads + 1 }
@@ -503,26 +544,65 @@ extension WalkingSimulationController {
             precondition(dev.didConfirmLocationClear)
         }
         print("Paris Settings recovery: subscription, disconnect, suspension, stale fix, cancel, timeout passed")
-        // Reloc non-destructive behavior: slow confirmation on a healthy subscribed channel
-        // keeps the session alive, surfaces the refresh banner, and locks once Paris arrives.
+        // At the warning threshold keep the connection. Manual retry requires a new send.
         dev.startAccessory(identity: identity, target: paris, coordinates: SimulationCoordinates(paris))
         try await wait { (dev.accessorySession?.sentReports ?? 0) > 0 }
         let keptSession = dev.accessorySession!
         LocationAccuracyProbe.read(31, false)
         try await wait { keptSession.confirmationIssue == .notAccessory }
-        keptSession.expireConfirmation()
+        keptSession.advanceReportTime(8)
         try await wait { keptSession.guidanceVisible && keptSession.canRefreshServices }
         precondition(dev.accessorySession === keptSession && keptSession.retryCount == 0)
+        keptSession.retryVerificationNow()
+        precondition(!keptSession.guidanceVisible && !keptSession.canQuickRefreshServices)
+        precondition(!keptSession.sentAfterRefresh && keptSession.confirmationSamples == 0)
+        LocationAccuracyProbe.latest = LocationDiagnosticSample(latitude: 48.8584, longitude: 2.2945,
+            altitude: 30, horizontalAccuracy: 4, timestamp: .now,
+            isSimulatedBySoftware: false, isProducedByAccessory: true)
+        try await wait { keptSession.sentAfterRefresh }
+        try await Task.sleep(for: .milliseconds(100))
+        precondition(dev.phase == .connecting)
         LocationAccuracyProbe.latest = LocationDiagnosticSample(latitude: 48.8584, longitude: 2.2945,
             altitude: 30, horizontalAccuracy: 4, timestamp: .now,
             isSimulatedBySoftware: false, isProducedByAccessory: true)
         try await wait { dev.phase == .active(paris) }
         precondition(dev.accessorySession === keptSession && keptSession.retryCount == 0)
+        // A failed jump must not renew the deadline or spend the reconnect budget.
+        let beforeTimeout = AccessoryGPSConnection.connections
+        let preview = Selection(model: model, location: a)
+        precondition(preview.primaryTitle == "Update Location" && !preview.isPrimaryDisabled)
+        precondition(dev.phase == .active(paris) && !keptSession.waitingForLocation)
+        precondition(dev.retargetAccessory(to: a, coordinates: SimulationCoordinates(a)))
+        precondition(preview.primaryTitle == "Verifying location" && preview.isPrimaryDisabled)
+        let next = Selection(model: model, location: b)
+        precondition(next.primaryTitle == "Update Location" && !next.isPrimaryDisabled)
+        try await wait { keptSession.sentAfterRefresh }
+        LocationAccuracyProbe.read(b.latitude, true)
+        try await wait { keptSession.confirmationIssue == .offTarget }
+        keptSession.expireConfirmation()
+        try await wait { if case .failed = dev.phase { return true }; return false }
+        precondition(dev.didConfirmLocationClear && !dev.isBusy && dev.accessorySession == nil)
+        precondition(preview.primaryTitle == "Try Again" && !preview.isPrimaryDisabled)
+        precondition(dev.lastFailureMessage?.contains(AccessoryGPSError.noFix.localizedDescription) == true)
+        precondition(dev.accessoryReadbackReport?.contains("issue=offTarget") == true)
+        precondition(dev.accessoryTimeline.contains { $0.name == "confirmation_timeout" })
+        precondition(keptSession.retryCount == 0 && AccessoryGPSConnection.connections == beforeTimeout)
+        // A fresh start can fail to confirm too, then Try Again must be usable.
+        dev.startAccessory(identity: identity, target: paris, coordinates: SimulationCoordinates(paris))
+        try await wait { dev.accessorySession?.sentAfterRefresh == true }
+        dev.accessorySession?.expireConfirmation()
+        try await wait { if case .failed = dev.phase { return true }; return false }
+        precondition(dev.didConfirmLocationClear && !dev.isBusy && dev.lastAccessoryRetries == 0)
+        precondition(dev.accessoryReadbackReport?.contains("issue=noUpdate") == true)
+        dev.startAccessory(identity: identity, target: a, coordinates: SimulationCoordinates(a))
+        try await wait { dev.accessorySession?.sentAfterRefresh == true }
+        LocationAccuracyProbe.read(a.latitude, true)
+        try await wait { dev.phase == .active(a) }
         dev.stop()
         try await wait { dev.phase == .idle }
         precondition(dev.didConfirmLocationClear)
         precondition(AccessoryGPSConnection.kalmanResets > 0)
-        print("Paris: non-destructive keep-alive on slow confirmation, Kalman reset, and verified restoration passed")
+        print("Paris: delayed prompt, manual retry, bounded startup/retarget, verified restoration and restart passed")
         print("Accessory GPS: permission, subscription timeout, reconnect, drift, delayed route, freeze, arrival and restoration passed")
     }
 }

@@ -4,9 +4,38 @@ import CryptoKit
 import Foundation
 import Security
 
+struct AccessorySetupError: LocalizedError {
+    enum Stage: String {
+        case restricted, framework, clientClass, interface, client, connection, endpoint, publish
+    }
+
+    let stage: Stage
+    let detail: String
+    init(_ stage: Stage, _ detail: String = "") {
+        self.stage = stage
+        self.detail = detail
+    }
+
+    var code: String { detail.isEmpty ? stage.rawValue : stage.rawValue + "." + detail }
+
+    var errorDescription: String? {
+        let message = switch stage {
+        case .restricted: String(localized: "This system requires a private permission to create a virtual GPS accessory.")
+        case .framework: String(localized: "The accessory framework could not load.")
+        case .clientClass: String(localized: "The accessory client is unavailable.")
+        case .interface: String(localized: "The accessory interface is incompatible.")
+        case .client: String(localized: "Could not start the accessory client.")
+        case .connection: String(localized: "iOS did not create the virtual accessory connection.")
+        case .endpoint: String(localized: "Could not create the accessory endpoint.")
+        case .publish: String(localized: "iOS did not publish the accessory connection.")
+        }
+        return "\(message) [\(code)]"
+    }
+}
+
 enum AccessoryGPSError: LocalizedError {
     case locationPermission, preciseLocationRequired, credentialChangeBusy
-    case invalidIdentity, unavailable, disconnected, protocolError, authentication, timeout, noSubscription, noFix
+    case invalidIdentity, disconnected, protocolError, authentication, timeout, noSubscription, noFix
 
     var errorDescription: String? {
         switch self {
@@ -14,7 +43,6 @@ enum AccessoryGPSError: LocalizedError {
         case .preciseLocationRequired: String(localized: "Turn on Precise Location for WrapPin in Settings to verify Accessory GPS.")
         case .locationPermission: String(localized: "Allow location access for WrapPin before using Accessory GPS.")
         case .invalidIdentity: String(localized: "MFi certificate or signing key could not be read.")
-        case .unavailable: String(localized: "This iOS version did not open a virtual accessory connection.")
         case .disconnected: String(localized: "iOS closed the virtual accessory connection.")
         case .protocolError: String(localized: "The accessory received an unsupported iAP2 response.")
         case .authentication: String(localized: "iOS did not accept the MFi identity.")

@@ -4,6 +4,7 @@ struct SessionRecoveryView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     let recovery: SessionRecoveryRecord
+    var reason: SessionRecoveryReason = .appInterrupted
     let isPaired: Bool
     let isResuming: Bool
     let isRestoring: Bool
@@ -16,6 +17,7 @@ struct SessionRecoveryView: View {
 
     @State private var isConfirmingRestore = false
     private var isAccessory: Bool { recovery.locationMethod == .accessoryGPS }
+    private var isRestorationUnconfirmed: Bool { reason == .restorationUnconfirmed }
 
     var body: some View {
         ViewThatFits(in: .vertical) {
@@ -55,7 +57,7 @@ struct SessionRecoveryView: View {
                 Circle()
                     .fill(
                         LinearGradient(
-                            colors: [.orange, .pink],
+                            colors: isRestorationUnconfirmed ? [.blue, .indigo] : [.orange, .pink],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         )
@@ -65,14 +67,19 @@ struct SessionRecoveryView: View {
                         height: dynamicTypeSize.isAccessibilitySize ? 66 : 78
                     )
 
-                Image(systemName: recovery.isRoute ? recovery.routeMode.symbol : "location.fill")
+                Image(systemName: isRestorationUnconfirmed
+                    ? "location.slash.fill"
+                    : (recovery.isRoute ? recovery.routeMode.symbol : "location.fill"))
                     .font(.system(size: 31, weight: .semibold))
                     .foregroundStyle(.white)
             }
 
             VStack(spacing: 9) {
-                Text("Previous Session Interrupted")
+                Text(isRestorationUnconfirmed
+                    ? String(localized: "Real Location Not Confirmed")
+                    : String(localized: "Previous Session Interrupted"))
                     .font(.title2.bold())
+                    .multilineTextAlignment(.center)
 
                 Text(summaryText)
                     .font(.subheadline)
@@ -80,11 +87,13 @@ struct SessionRecoveryView: View {
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
 
-                Text("This is the last location you set, not confirmation that it is still active.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
+                if !isRestorationUnconfirmed {
+                    Text("This is the last location you set, not confirmation that it is still active.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
 
             VStack(spacing: 10) {
@@ -130,6 +139,62 @@ struct SessionRecoveryView: View {
                     role: .cancel, action: onCancel
                 )
                     .foregroundStyle(.secondary)
+            } else if isRestorationUnconfirmed {
+                if isAccessory {
+                    Button(action: onRestore) {
+                        Label("Check Real Location", systemImage: "location.circle")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .wrapPinPrimaryButton()
+                } else {
+                    Button(role: .destructive) {
+                        isConfirmingRestore = true
+                    } label: {
+                        Label("Restore Real Location", systemImage: "location.slash.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .wrapPinPrimaryButton()
+                    .disabled(!isPaired)
+                }
+
+                Button("My Real Location Is Already Back", action: onAlreadyRestored)
+                    .wrapPinSecondaryButton(tint: .blue)
+                    .frame(maxWidth: .infinity)
+
+#if os(iOS) && !targetEnvironment(simulator)
+                if isAccessory {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(alignment: .top, spacing: 6) {
+                            Image(systemName: "info.circle.fill")
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                            Text("Indoors or after a far jump, iOS may still cache the old location. If Maps is still stuck on the simulated spot, turn Location Services OFF for a few seconds and back ON.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Button {
+                            Task { await LocationSettingsLink.open() }
+                        } label: {
+                            Label("Open Location Services", systemImage: "gear")
+                                .font(.caption.weight(.semibold))
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(.orange)
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+#endif
+
+                Button(action: onResume) {
+                    Text(resumeTitle)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                .disabled(!isPaired)
             } else {
                 Button(action: onResume) {
                     Label(resumeTitle, systemImage: recovery.isRoute ? recovery.routeMode.symbol : "arrow.clockwise")
@@ -160,7 +225,11 @@ struct SessionRecoveryView: View {
                     .foregroundStyle(.secondary)
             }
 
-            if !isPaired && !isAccessory {
+            if isAccessory && LocationMethod.accessoryRestricted {
+                Text(LocationMethod.accessoryRestrictionMessage)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if !isPaired && !isAccessory {
                 Label("Pair this iPhone before resuming or restoring the session.", systemImage: "iphone.and.arrow.forward")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -186,6 +255,11 @@ struct SessionRecoveryView: View {
     }
 
     private var summaryText: String {
+        if isRestorationUnconfirmed {
+            return String(
+                localized: "Simulation has stopped, but iOS has not reported a new real location yet. Check again, or dismiss if your map already shows your real location."
+            )
+        }
         if let destination = recovery.destination, recovery.isRoute {
             let key = recovery.routeMode == .walking
                 ? "WrapPin closed before it could confirm that the simulated walk to %@ ended. Continue from the last saved point or restore this iPhone's real location."

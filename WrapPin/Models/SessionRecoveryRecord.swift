@@ -1,5 +1,10 @@
 import Foundation
 
+enum SessionRecoveryReason: Equatable, Sendable {
+    case appInterrupted
+    case restorationUnconfirmed
+}
+
 struct SessionRecoveryRecord: Codable, Equatable {
     enum Kind: String, Codable {
         case fixedLocation

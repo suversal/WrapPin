@@ -70,6 +70,7 @@ final class AppModel {
     private(set) var sharesAnonymousUsageStatistics: Bool
     private(set) var reducesBackgroundLocationIndicator: Bool
     private(set) var interruptedSession: SessionRecoveryRecord?
+    private(set) var interruptedSessionReason: SessionRecoveryReason = .appInterrupted
     private(set) var isRestoringInterruptedSession = false
     private(set) var interruptedSessionError: String?
     private(set) var isStartingLocationSession = false
@@ -88,6 +89,10 @@ final class AppModel {
 
     var isRunningRouteSession: Bool {
         activeSessionRecovery?.isRoute == true
+    }
+
+    var needsLocationMethodChange: Bool {
+        locationMethod == .accessoryGPS && LocationMethod.accessoryRestricted
     }
 
     var locationMethodIsReady: Bool { isReady(for: locationMethod) }
@@ -148,7 +153,9 @@ final class AppModel {
         }
         self.terrainEnabled = preferences.bool(forKey: "simulation.terrain")
         self.liveEnabled = preferences.object(forKey: "simulation.live") as? Bool ?? true
-        self.locationMethod = LocationMethod.supportsAccessoryGPS
+        // Preserve the user's selection after an OS upgrade. Only an explicit
+        // action may switch engines, including when launched by a shortcut.
+        self.locationMethod = (LocationMethod.supportsAccessoryGPS || LocationMethod.accessoryRestricted)
             ? LocationMethod(rawValue: preferences.string(forKey: Self.locationMethodKey) ?? "") ?? .developer
             : .developer
         let hasCompletedOnboarding = preferences.bool(forKey: Self.onboardingKey)
@@ -652,7 +659,8 @@ final class AppModel {
 
     func prepareProvisionedAccessoryGPS() {
         // Xcode provisioning for the owner's independently signed install.
-        guard Bundle.main.bundleIdentifier == "com.suversal.wrappin.accessoryprobe" else { return }
+        guard LocationMethod.supportsAccessoryGPS,
+              Bundle.main.bundleIdentifier == "com.suversal.wrappin.accessoryprobe" else { return }
         let folder = URL.documentsDirectory.appending(path: "AccessoryGPS", directoryHint: .isDirectory)
         let certificate = folder.appending(path: "certificate.p7b")
         let privateKey = folder.appending(path: "identity.pk8")
@@ -1117,6 +1125,7 @@ final class AppModel {
 
     func dismissInterruptedSessionRecovery() {
         interruptedSession = nil
+        interruptedSessionReason = .appInterrupted
         interruptedSessionError = nil
         preferences.removeObject(forKey: Self.activeSessionRecoveryKey)
     }
@@ -1338,6 +1347,9 @@ final class AppModel {
                 preferences.set(data, forKey: Self.activeSessionRecoveryKey)
             }
             interruptedSession = recovery
+            if isStoppingOrRestoring || stage == .locationRestore {
+                interruptedSessionReason = .restorationUnconfirmed
+            }
         } else {
             clearActiveSessionRecovery()
         }

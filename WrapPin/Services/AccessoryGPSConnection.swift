@@ -31,11 +31,13 @@ final class VirtualAccessoryConnection {
     private let continuation: AsyncThrowingStream<Event, Error>.Continuation
 
     init() throws {
-        guard Self.framework != nil, let classObject = NSClassFromString("ACCTransportClient") else {
-            throw AccessoryGPSError.unavailable
+        guard !LocationMethod.accessoryRestricted else { throw AccessorySetupError(.restricted) }
+        guard Self.framework != nil else { throw AccessorySetupError(.framework) }
+        guard let classObject = NSClassFromString("ACCTransportClient") else {
+            throw AccessorySetupError(.clientClass)
         }
         let get = try Self.method(classObject, "sharedClient", ["@"], Shared.self)
-        guard let client = get.1(classObject, get.0)?.takeUnretainedValue() else { throw AccessoryGPSError.unavailable }
+        guard let client = get.1(classObject, get.0)?.takeUnretainedValue() else { throw AccessorySetupError(.client) }
         let create = try Self.method(client, "createConnectionWithType:andIdentifier:", ["@", "i", "@"], Create.self)
         let add = try Self.method(client, "createEndpointWithTransportType:andProtocol:andIdentifier:andDataOutHandler:forConnectionWithUUID:publishConnection:",
                                   ["@", "i", "i", "@", "@?", "@", "B"], AddEndpoint.self)
@@ -45,7 +47,7 @@ final class VirtualAccessoryConnection {
         dropConnection = try Self.method(client, "destroyConnectionWithUUID:", ["B", "@"], Update.self)
         let identifier = "com.suversal.wrappin.gps.\(UUID().uuidString)" as NSString
         guard let connection = create.1(client, create.0, 0, identifier)?.takeUnretainedValue() else {
-            throw AccessoryGPSError.unavailable
+            throw AccessorySetupError(.connection)
         }
         self.client = client
         self.connection = connection
@@ -59,9 +61,13 @@ final class VirtualAccessoryConnection {
             }
         }
         endpoint = add.1(client, add.0, 5, 4, identifier, handler, connection, false)?.takeUnretainedValue()
-        guard endpoint != nil, publishMethod.1(client, publishMethod.0, connection) else {
+        guard endpoint != nil else {
             close()
-            throw AccessoryGPSError.unavailable
+            throw AccessorySetupError(.endpoint)
+        }
+        guard publishMethod.1(client, publishMethod.0, connection) else {
+            close()
+            throw AccessorySetupError(.publish)
         }
     }
 
@@ -85,16 +91,21 @@ final class VirtualAccessoryConnection {
     private static func method<Function>(_ receiver: AnyObject, _ name: String, _ encoding: [String],
                                          _ type: Function.Type) throws -> (Selector, Function) {
         let selector = NSSelectorFromString(name)
+        let label = String(name.prefix { $0 != ":" })
         guard let receiverClass = object_getClass(receiver),
-              let method = class_getInstanceMethod(receiverClass, selector),
-              method_getNumberOfArguments(method) == encoding.count + 1 else { throw AccessoryGPSError.unavailable }
+              let method = class_getInstanceMethod(receiverClass, selector) else {
+            throw AccessorySetupError(.interface, label + ".missing")
+        }
+        guard method_getNumberOfArguments(method) == encoding.count + 1 else {
+            throw AccessorySetupError(.interface, label + ".arity")
+        }
         let result = method_copyReturnType(method)
         defer { free(result) }
-        guard String(cString: result) == encoding[0] else { throw AccessoryGPSError.unavailable }
+        guard String(cString: result) == encoding[0] else { throw AccessorySetupError(.interface, label + ".return") }
         for (index, expected) in encoding.dropFirst().enumerated() {
-            guard let argument = method_copyArgumentType(method, UInt32(index + 2)) else { throw AccessoryGPSError.unavailable }
+            guard let argument = method_copyArgumentType(method, UInt32(index + 2)) else { throw AccessorySetupError(.interface, label + ".arg\(index)") }
             defer { free(argument) }
-            guard String(cString: argument) == expected else { throw AccessoryGPSError.unavailable }
+            guard String(cString: argument) == expected else { throw AccessorySetupError(.interface, label + ".arg\(index)") }
         }
         return (selector, unsafeBitCast(method_getImplementation(method), to: type))
     }

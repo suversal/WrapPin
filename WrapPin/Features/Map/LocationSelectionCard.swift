@@ -36,6 +36,7 @@ struct LocationSelectionCard: View {
 
     @State private var didCopyCoordinates = false
     @State private var isConfirmingStop = false
+    @State private var isShowingAccessoryPreferences = false
     @State private var dockHeaderHeight: CGFloat = 0
     @State private var dockDetailsHeight: CGFloat = 0
 
@@ -72,6 +73,17 @@ struct LocationSelectionCard: View {
             Button("Keep Simulated Location", role: .cancel) {}
         } message: {
             Text("WrapPin will end the simulated location and restore this iPhone's real location.")
+        }
+        .sheet(isPresented: $isShowingAccessoryPreferences) {
+            NavigationStack {
+                AccessoryPreferencesView()
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Done") { isShowingAccessoryPreferences = false }
+                        }
+                    }
+            }
+            .environment(model)
         }
     }
 
@@ -129,49 +141,37 @@ struct LocationSelectionCard: View {
         }
     }
 
+    @ViewBuilder
     private var locationDetails: some View {
+        if model.needsLocationMethodChange {
+            VStack(spacing: 10) {
+                Text(LocationMethod.accessoryRestrictionMessage)
+                    .font(.subheadline)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("Switch to Developer Location") { model.setLocationMethod(.developer) }
+                    .wrapPinPrimaryButton()
+                    .disabled(!model.canChangeLocationMethod)
+                Text("Requires pairing and a device tunnel. Switching will not start a session.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        } else {
+            availableLocationDetails
+        }
+    }
+
+    private var availableLocationDetails: some View {
         VStack(alignment: .leading, spacing: onDockContentHeightChanged == nil ? 16 : 10) {
+            if model.locationMethod == .accessoryGPS {
+                if !isShowingActiveTarget, let distanceText = longDistanceWarningText {
+                    longDistanceBanner(distanceText: distanceText)
+                }
+                primaryLocationButton
+                if isFailure || sessionPhase == .stopping { statusDetails }
+            }
             MapPanelDetails(progress: expansion) { coordinateModeSelection }
             if isShowingActiveTarget { ElevationReadout() }
-            if shouldShowLongJumpNotice {
-                HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                    Text("Long-distance jump (>15 km): iOS may take a few extra seconds to apply the new point. Use Refresh Location Services if it stalls.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            }
-
-            Button(action: primaryAction) {
-                HStack(spacing: 8) {
-                    if isWorking {
-                        ProgressView().controlSize(.small).frame(width: 18, height: 18)
-                    } else {
-                        Image(systemName: primarySymbol)
-                            .font(.system(size: 17, weight: .semibold))
-                            .contentTransition(.symbolEffect(.replace))
-                    }
-                    Text(primaryTitle)
-                        .font(.body.weight(.semibold))
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .frame(maxWidth: .infinity)
-            }
-            .wrapPinPrimaryButton(tint: isShowingActiveTarget ? .red : .blue)
-            .disabled(isPrimaryDisabled)
-            .animation(
-                reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.82),
-                value: primaryTitle
-            )
-            .accessibilityIdentifier("map.primaryLocationAction")
+            if model.locationMethod != .accessoryGPS { primaryLocationButton }
 
             if canPreviewRoute {
                 MapPanelDetails(progress: expansion) {
@@ -206,56 +206,8 @@ struct LocationSelectionCard: View {
                 .frame(maxWidth: .infinity)
             }
 
-#if os(iOS) && !targetEnvironment(simulator)
-            if isActive, model.locationMethod == .accessoryGPS,
-               let session = model.deviceSession.accessorySession,
-               session.canQuickRefreshServices {
-                Button {
-                    session.beginServicesRefresh()
-                } label: {
-                    Label("Refresh Location Services", systemImage: "arrow.clockwise.circle")
-                        .font(.subheadline.weight(.medium))
-                }
-                .wrapPinSecondaryButton(tint: .orange)
-                .frame(maxWidth: .infinity)
-            }
-#endif
-
-            MapPanelDetails(progress: isRoutineStatus ? expansion : 1) {
-                VStack(spacing: 8) {
-                    Text(statusMessage)
-                        .font(.caption)
-                        .foregroundStyle(isFailure ? .red : .secondary)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .transition(.opacity)
-
-                    if isFailure && model.locationMethod == .accessoryGPS {
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack(alignment: .top, spacing: 6) {
-                                Image(systemName: "arrow.clockwise.circle.fill")
-                                    .font(.caption)
-                                    .foregroundStyle(.orange)
-                                Text("Tip: Go to Settings → Privacy & Security → Location Services, turn the main switch off for a few seconds and back on, then tap Try Again.")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                            Button {
-                                Task { await LocationSettingsLink.open() }
-                            } label: {
-                                Label("Open Location Services", systemImage: "gear")
-                                    .font(.caption.weight(.semibold))
-                                    .frame(maxWidth: .infinity)
-                            }
-                            .buttonStyle(.bordered)
-                            .tint(.orange)
-                        }
-                        .padding(10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    }
-                }
+            if model.locationMethod != .accessoryGPS || (!isFailure && sessionPhase != .stopping) {
+                statusDetails
             }
 
             if shouldOfferTunnelApp {
@@ -271,6 +223,45 @@ struct LocationSelectionCard: View {
                 .frame(maxWidth: .infinity)
             }
         }
+    }
+
+    private var statusDetails: some View {
+        MapPanelDetails(progress: isRoutineStatus ? expansion : 1) {
+            VStack(spacing: 8) {
+                Text(statusMessage)
+                    .font(.caption)
+                    .foregroundStyle(isFailure ? .red : .secondary)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .transition(.opacity)
+            }
+        }
+    }
+
+    private var primaryLocationButton: some View {
+        Button(action: primaryAction) {
+            HStack(spacing: 8) {
+                if isWorking {
+                    ProgressView().controlSize(.small).frame(width: 18, height: 18)
+                } else {
+                    Image(systemName: primarySymbol)
+                        .font(.system(size: 17, weight: .semibold))
+                        .contentTransition(.symbolEffect(.replace))
+                }
+                Text(primaryTitle)
+                    .font(.body.weight(.semibold))
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .wrapPinPrimaryButton(tint: isShowingActiveTarget ? .red : .blue)
+        .disabled(isPrimaryDisabled)
+        .animation(
+            reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.82),
+            value: primaryTitle
+        )
+        .accessibilityIdentifier("map.primaryLocationAction")
     }
 
     // Details fade and settle from slightly below while the card resizes around them.
@@ -369,13 +360,14 @@ struct LocationSelectionCard: View {
 
     private func locationSummary(for location: LocationTarget) -> some View {
         HStack(alignment: .top, spacing: 12) {
-            Image(systemName: "mappin.and.ellipse")
-                .font(.system(size: 24, weight: .medium))
+            Image(systemName: "mappin.circle.fill")
+                .font(.system(size: 22, weight: .semibold))
                 .foregroundStyle(.blue)
-                .frame(width: 32)
+                .frame(width: 40, height: 40)
+                .background(Color.blue.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 5) {
                 Text(location.name)
                     .font(.headline)
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 2)
@@ -387,49 +379,124 @@ struct LocationSelectionCard: View {
                 }
 
                 if !isCollapsed {
-                    Text(locationDescription(for: location))
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 4 : 2)
+                    HStack(spacing: 5) {
+                        Text(locationDescription(for: location))
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 4 : 1)
 
-                    HStack(spacing: 8) {
                         Button {
                             copyCoordinates(for: location)
                         } label: {
-                            Label(
-                                didCopyCoordinates ? "Coordinates copied" : "Copy coordinates",
-                                systemImage: didCopyCoordinates ? "checkmark.circle.fill" : "doc.on.doc"
-                            )
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(didCopyCoordinates ? .green : .blue)
-                            .contentTransition(.symbolEffect(.replace))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(
-                                (didCopyCoordinates ? Color.green : Color.blue).opacity(0.12),
-                                in: Capsule()
-                            )
-                            .frame(minHeight: 36, alignment: .leading)
+                            Image(systemName: didCopyCoordinates ? "checkmark.circle.fill" : "doc.on.doc")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(didCopyCoordinates ? .green : .blue)
+                                .contentTransition(.symbolEffect(.replace))
+                                .frame(width: 24, height: 24)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(TactilePressButtonStyle())
                         .sensoryFeedback(.success, trigger: didCopyCoordinates)
-                        .animation(
-                            reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.78),
-                            value: didCopyCoordinates
-                        )
+                        .accessibilityLabel(didCopyCoordinates ? "Coordinates copied" : "Copy coordinates")
+                    }
+
+                    HStack(spacing: 6) {
+                        if let altitude = displayedAltitude {
+                            Label(
+                                String(format: NSLocalizedString("Alt %.1fm", comment: ""), altitude),
+                                systemImage: "mountain.2.fill"
+                            )
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.blue)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Color.blue.opacity(0.12), in: Capsule())
+                        }
+
+                        Button {
+                            copyCoordinates(for: location)
+                        } label: {
+                            Text(
+                                String(
+                                    format: "%.5f, %.5f",
+                                    locale: Locale(identifier: "en_US_POSIX"),
+                                    location.latitude,
+                                    location.longitude
+                                )
+                            )
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        }
+                        .buttonStyle(.plain)
 
                         if let distanceBadgeText {
-                            Label(distanceBadgeText, systemImage: "point.topleft.down.to.point.bottomright.curvepath")
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(.secondary)
-                                .monospacedDigit()
-                                .lineLimit(1)
+                            HStack(spacing: 3) {
+                                if isLongDistanceFromReal {
+                                    Image(systemName: "exclamationmark.triangle.fill")
+                                        .font(.caption2)
+                                }
+                                Text(distanceBadgeText)
+                                    .font(.caption2.weight(.semibold))
+                                    .monospacedDigit()
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(isLongDistanceFromReal ? Color.orange : Color.secondary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(
+                                (isLongDistanceFromReal ? Color.orange.opacity(0.18) : Color.primary.opacity(0.07)),
+                                in: Capsule()
+                            )
+                            .fixedSize(horizontal: true, vertical: false)
                         }
                     }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    private func longDistanceBanner(distanceText: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "airplane.circle.fill")
+                .font(.title3)
+                .foregroundStyle(.orange)
+
+            Text(
+                String(
+                    format: NSLocalizedString(
+                        "%@ from your real location (>15 km). Consider a longer refresh countdown or anti-drift rules.",
+                        comment: ""
+                    ),
+                    distanceText
+                )
+            )
+            .font(.caption)
+            .foregroundStyle(.primary)
+            .fixedSize(horizontal: false, vertical: true)
+
+            Spacer(minLength: 4)
+
+            Button("Anti-drift rules") {
+                isShowingAccessoryPreferences = true
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.orange)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(Color.orange.opacity(0.2), in: Capsule())
+            .buttonStyle(.plain)
+            .fixedSize(horizontal: true, vertical: false)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.orange.opacity(0.13), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
     @ViewBuilder
@@ -513,33 +580,55 @@ struct LocationSelectionCard: View {
         return model.deviceSession.pendingAccessoryTargetID != location.id
     }
 
+    private var displayedAltitude: Double? {
+        if model.locationMethod == .accessoryGPS, let fixed = model.fixedAltitude {
+            return Double(fixed)
+        }
+        return model.terrain.metres
+    }
+
+    private var distanceFromRealMetres: Double? {
+        guard let location, let realCoordinate else { return nil }
+        return CLLocation(latitude: realCoordinate.latitude, longitude: realCoordinate.longitude)
+            .distance(from: CLLocation(latitude: location.latitude, longitude: location.longitude))
+    }
+
+    private var isLongDistanceFromReal: Bool {
+        (distanceFromRealMetres ?? 0) > 15_000
+    }
+
+    private var longDistanceWarningText: String? {
+        guard let metres = distanceFromRealMetres, metres > 15_000 else { return nil }
+        return Self.formatDistance(metres)
+    }
+
     private var distanceFromReferenceMetres: Double? {
         guard let location else { return nil }
-        let reference: CLLocationCoordinate2D?
+        if let real = distanceFromRealMetres { return real }
         if case .active(let activeTarget) = sessionPhase, activeTarget.id != location.id {
-            reference = activeTarget.coordinate
-        } else {
-            reference = realCoordinate
+            return CLLocation(latitude: activeTarget.latitude, longitude: activeTarget.longitude)
+                .distance(from: CLLocation(latitude: location.latitude, longitude: location.longitude))
         }
-        guard let reference else { return nil }
-        return CLLocation(latitude: reference.latitude, longitude: reference.longitude)
-            .distance(from: CLLocation(latitude: location.latitude, longitude: location.longitude))
+        return nil
     }
 
     private var distanceBadgeText: String? {
         guard let metres = distanceFromReferenceMetres, metres >= 10 else { return nil }
-        if metres >= 1000 {
-            return String(format: "%.1f km", locale: Locale(identifier: "en_US_POSIX"), metres / 1000)
-        }
-        return "\(Int(metres.rounded())) m"
+        return Self.formatDistance(metres)
     }
 
-    private var shouldShowLongJumpNotice: Bool {
-        guard model.locationMethod == .accessoryGPS,
-              !isShowingActiveTarget,
-              let metres = distanceFromReferenceMetres
-        else { return false }
-        return metres > 15_000
+    private static func formatDistance(_ metres: Double) -> String {
+        if metres >= 1000 {
+            let km = metres / 1000
+            if km >= 1000 {
+                return String(format: "%.0f km", locale: Locale(identifier: "en_US_POSIX"), km)
+            }
+            if km >= 100 {
+                return String(format: "%.1f km", locale: Locale(identifier: "en_US_POSIX"), km)
+            }
+            return String(format: "%.2f km", locale: Locale(identifier: "en_US_POSIX"), km)
+        }
+        return "\(Int(metres.rounded())) m"
     }
 
     private var isWorking: Bool {
@@ -558,7 +647,11 @@ struct LocationSelectionCard: View {
     }
 
     private var compactPhaseTitle: String {
-        switch sessionPhase {
+        if model.needsLocationMethodChange { return String(localized: "Accessory GPS unavailable") }
+        if canHotRetargetSelectedLocation || (isActive && !isShowingActiveTarget) {
+            return String(localized: "Location preview")
+        }
+        return switch sessionPhase {
         case .active: String(localized: "Location session active")
         case .stopping: String(localized: "Restoring real location")
         case .openingLocalDevVPN, .discovering, .connecting: String(localized: "Connecting…")
@@ -627,7 +720,8 @@ struct LocationSelectionCard: View {
     }
 
     private var isPrimaryDisabled: Bool {
-        isResolvingAddress || isWorking || (!isPaired && !isActive)
+        // A map pin already has coordinates. Its address is optional for Accessory GPS.
+        (isResolvingAddress && model.locationMethod != .accessoryGPS) || isWorking || (!isPaired && !isActive)
     }
 
     private var canClearSelection: Bool {
@@ -670,11 +764,9 @@ struct LocationSelectionCard: View {
         case .discovering:
             return String(localized: "Finding the paired iPhone through the private local tunnel.")
         case .connecting:
+            if canHotRetargetSelectedLocation { return String(localized: "Tap Update Location to use this point.") }
             if model.deviceSession.isWaitingForAccessoryLocation {
 #if os(iOS) && !targetEnvironment(simulator)
-                if let diagnosis = model.deviceSession.accessorySession?.friendlyDiagnosis {
-                    return diagnosis
-                }
                 if let headline = model.deviceSession.accessorySession?.stageHeadline {
                     return headline
                 }
@@ -699,6 +791,11 @@ struct LocationSelectionCard: View {
                 target.name
             )
         case .stopping:
+#if os(iOS) && !targetEnvironment(simulator)
+            if model.deviceSession.accessorySession?.lastTimeoutIssue != nil {
+                return String(localized: "Location confirmation timed out. Checking your real location…")
+            }
+#endif
             return String(
                 localized:
                     "Restoring this iPhone's real location. Keep WrapPin open until this finishes.")

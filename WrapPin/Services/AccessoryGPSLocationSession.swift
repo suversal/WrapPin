@@ -17,7 +17,10 @@ final class AccessoryGPSLocationSession {
     private var coordinates: SimulationCoordinates
     let probe = LocationAccuracyProbe()
 #if os(iOS)
-    func haltMovement() { connection?.haltMovement() }
+    func haltMovement() {
+        connection?.haltMovement()
+        routePoints.removeAll()
+    }
 
     var terrainElevation: Double? {
         didSet { connection?.terrainElevation = terrainElevation }
@@ -80,12 +83,12 @@ final class AccessoryGPSLocationSession {
     var refreshingServices: Bool { settingsDeadline != nil }
     var canRetarget: Bool { !stopped && subscribed && !refreshingServices && retryAt == nil }
     var canQuickRefreshServices: Bool {
+        subscribed && sentReports > 0 && (pendingFix == nil || (guidanceVisible && pendingFix?.firstSentAt != nil)) &&
         !stopped && !refreshingServices && probe.hasLocationAccess && probe.hasPreciseLocation
             && confirmationIssue != .software && confirmationIssue != .awaitingSecondFix
     }
     var canRefreshServices: Bool {
-        guidanceVisible && !stopped && pendingFix?.firstSentAt != nil && !refreshingServices &&
-        confirmationIssue != .software && confirmationIssue != .awaitingSecondFix
+        guidanceVisible && pendingFix?.firstSentAt != nil && canQuickRefreshServices
     }
 
     var stageHeadline: String {
@@ -105,6 +108,7 @@ final class AccessoryGPSLocationSession {
             if pendingFix?.firstSentAt == nil {
                 return String(localized: "Sending target location to iOS…")
             }
+            if guidanceVisible { return String(localized: "Location not confirmed yet") }
             return String(localized: "Sent target — waiting for iOS to switch")
         }
         return String(localized: "Accessory GPS active")
@@ -117,26 +121,24 @@ final class AccessoryGPSLocationSession {
             }
             return String(localized: "Target is held for 90 seconds. Turn Location Services OFF for a few seconds and back ON in Settings, then return.")
         }
-        if !subscribed {
-            return String(localized: "iOS has not subscribed to the virtual accessory yet. If this stalls, tap Refresh Location Services to wake up iOS.")
-        }
+        guard subscribed, guidanceVisible else { return nil }
         if deadReckoning.isFrozen {
-            return String(localized: "iOS locationd appears stuck on the previous position. Refresh Location Services to clear the system cache.")
+            return String(localized: "iOS is still reporting the previous location.")
         }
         let distanceText = targetError.map(Self.formattedDistance)
         switch confirmationIssue {
         case .notAccessory:
             if let distanceText {
-                return String(format: NSLocalizedString("Target sent, but iOS is still returning your real location (%@ away). Refresh Location Services to switch.", comment: ""), distanceText)
+                return String(format: NSLocalizedString("iOS is reporting a non-accessory location, %@ from the target.", comment: ""), distanceText)
             }
-            return String(localized: "Target sent, but iOS is still returning your real location. Refresh Location Services to switch.")
+            return String(localized: "The reported location did not come from the accessory.")
         case .offTarget:
             if let distanceText {
-                return String(format: NSLocalizedString("Target sent, but iOS is still holding the previous position (%@ away). Refresh Location Services to clear the cache.", comment: ""), distanceText)
+                return String(format: NSLocalizedString("The reported location is %@ from the target.", comment: ""), distanceText)
             }
-            return String(localized: "Target sent, but iOS is still holding the previous position. Refresh Location Services to clear the cache.")
+            return String(localized: "The reported location does not match the target.")
         case .noUpdate, .oldUpdate:
-            return String(localized: "Target sent, but iOS has not reported a new location yet. Wait a moment or tap Refresh Location Services.")
+            return String(localized: "No new location has been reported yet.")
         case .uncertainty:
             return String(localized: "Accessory signal received, but horizontal accuracy is still >50 m. Waiting for it to settle.")
         case .software:
@@ -200,8 +202,11 @@ final class AccessoryGPSLocationSession {
             targetRevision &+= 1
             // A point replaced before the wire sent it must never be matched.
             routePoints.removeAll { $0.fix.firstSentAt == nil }
+            let stepDistance = previous.distance(from: target)
             routePoints.append(RoutePoint(fix: AccessoryGPSFixRequest(
-                target: target, previousTarget: previous, revision: targetRevision
+                target: target,
+                previousTarget: stepDistance >= 5 ? previous : nil,
+                revision: targetRevision
             ), confirm: onConfirmed))
             if routePoints.count > 8 { routePoints.removeFirst() }
         }
@@ -253,15 +258,16 @@ final class AccessoryGPSLocationSession {
     }
 
     func retryVerificationNow() {
-        guard !stopped, subscribed, !refreshingServices else { return }
+        guard canRefreshServices, let pendingFix else { return }
         silentRefreshCount += 1
         deadReckoning.reset()
+        // Retry with a new revision so a late read from the old attempt cannot confirm it.
+        requestConfirmation(previousTarget: pendingFix.previousTarget, timeout: .seconds(20),
+                            isArrival: pendingFix.isArrival)
         recordEvent("manual_retry", detail: "rev=\(targetRevision)")
-        confirmationDeadline = ContinuousClock.now + .seconds(15)
         connection?.updateTarget(coordinate, revision: targetRevision, followsRoute: false, resetKalman: true)
         connection?.accelerateConfirmation(seconds: 12)
         probe.refreshNavigation()
-        probe.startConfirmationRead()
     }
 
     // Only an explicit trip to Settings can suspend the normal startup limits.
@@ -426,6 +432,9 @@ final class AccessoryGPSLocationSession {
                 }
                 break
             } catch {
+                if let setup = error as? AccessorySetupError {
+                    recordEvent("accessory_setup_failed", detail: setup.code)
+                }
                 connection = nil
                 subscribed = false
                 probe.endConfirmationRead()
@@ -470,6 +479,7 @@ final class AccessoryGPSLocationSession {
         }
         connection = nil
         waitingForLocation = false
+        if lastTimeoutIssue != nil { failure = AccessoryGPSError.noFix }
         if sentLocation {
             beginBackgroundTask()
             status = String(localized: "Checking real location")
@@ -580,7 +590,6 @@ final class AccessoryGPSLocationSession {
             }
             if frozenByDeadReckoning {
                 lastRecoveryReason = String(localized: "iOS locationd dead-reckoning detected")
-                guidanceVisible = true
                 recordEvent("dead_reckoning_detected")
             }
             if let sample = observation, pendingFix?.firstSentAt != nil {
@@ -624,17 +633,15 @@ final class AccessoryGPSLocationSession {
                 onActive()
             } else if now >= confirmationDeadline {
                 guard pendingFix?.firstSentAt != nil else { throw AccessoryGPSError.noSubscription }
-                // Reloc pattern: never tear down a healthy, subscribed iAP2 channel
-                // just because locationd/CLNMEAScreener is slow to accept a jump.
-                // Keep streaming DGPS NMEA, surface the 1-tap refresh banner, and
-                // nudge CoreLocation periodically until locationd adopts the point.
-                guidanceVisible = true
-                if confirmationIssue == nil { confirmationIssue = .noUpdate }
-                self.confirmationDeadline = now + .seconds(12)
-                silentRefreshCount += 1
-                connection?.accelerateConfirmation(seconds: 12)
-                probe.refreshNavigation()
-                probe.startConfirmationRead()
+                // Finish normally so the transport can send its final invalid fix.
+                // A missing readback must not restart the transport retry loop.
+                let issue = confirmationIssue ?? .noUpdate
+                lastTimeoutIssue = issue
+                lastTimeoutSamples = confirmationSamples
+                recordEvent("confirmation_timeout", detail: issue.rawValue)
+                guidanceVisible = false
+                probe.endConfirmationRead()
+                stop()
             }
             return
         }
@@ -702,7 +709,7 @@ final class AccessoryGPSLocationSession {
 
     private static func isRecoverable(_ error: Error) -> Bool {
         switch error as? AccessoryGPSError {
-        case .disconnected?, .timeout?, .noSubscription?, .noFix?: true
+        case .disconnected?, .timeout?, .noSubscription?: true
         default: false
         }
     }

@@ -217,6 +217,13 @@ struct HomeView: View {
             if !hasContent { setDockPosition(.collapsed) }
             else if dockPosition == .collapsed { setDockPosition(.medium) }
         }
+        .onChange(of: mapModel.isResolvingAddress) { _, resolving in
+            // The user may have started the simulation before the address arrived.
+            if !resolving, appModel.locationMethod == .accessoryGPS,
+               let target = mapModel.selectedLocation, appModel.selectedTarget?.id == target.id {
+                appModel.updateStoredLocationMetadata(with: target)
+            }
+        }
         .onChange(of: mapModel.selectedLocation?.id) { _, selectedLocationID in
             if walkingRoutePlanner.route?.isCustom == true,
                walkingRoutePlanner.destination?.id == selectedLocationID {
@@ -806,8 +813,16 @@ struct HomeView: View {
                         isShowingDeviceSetup = true
                     }
                 } label: {
-                    ConnectionBadge(state: appModel.deviceSession.isReconnecting || appModel.deviceSession.isWaitingForAccessoryLocation
-                        ? .connecting : appModel.connectionState)
+                    if appModel.needsLocationMethodChange {
+                        Label("Accessory GPS unavailable", systemImage: "exclamationmark.circle")
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 44)
+                            .liquidGlassControl(in: Capsule())
+                    } else {
+                        ConnectionBadge(state: appModel.deviceSession.isReconnecting || appModel.deviceSession.isWaitingForAccessoryLocation
+                            ? .connecting : appModel.connectionState)
+                    }
                 }
                 .wrapPinGlassButtonStyle(pressedScale: 0.96)
                 .accessibilityHint(Text(appModel.locationMethod == .accessoryGPS ? "Opens location method settings" : "Opens device pairing setup"))
@@ -1251,15 +1266,12 @@ struct HomeView: View {
                     }
                 },
                 onStart: {
-                    guard !mapModel.isResolvingAddress else { return }
                     guard let target = mapModel.selectedLocation else { return }
+                    let mode = fixedCoordinateMode
                     shouldRefreshRealLocationWhenActive = false
                     mapModel.show(target)
                     Task {
-                        await appModel.startLocationSession(
-                            at: target,
-                            coordinateMode: fixedCoordinateMode
-                        )
+                        await appModel.startLocationSession(at: target, coordinateMode: mode)
                     }
                 },
                 onStop: {
@@ -1361,6 +1373,7 @@ struct HomeView: View {
                 Spacer()
                 SessionRecoveryView(
                     recovery: recovery,
+                    reason: appModel.interruptedSessionReason,
                     isPaired: appModel.isReady(for: recovery.locationMethod ?? .developer),
                     isResuming: isPreparingRecoveredWalk || appModel.isStartingLocationSession,
                     isRestoring: appModel.isRestoringInterruptedSession,
@@ -1400,6 +1413,7 @@ struct HomeView: View {
 
 #if os(iOS) && !targetEnvironment(simulator)
         if let session = appModel.deviceSession.accessorySession,
+           !isPreviewingAnotherAccessoryPoint,
            appModel.deviceSession.isWaitingForAccessoryLocation || session.refreshingServices,
            session.guidanceVisible || session.refreshingServices || appModel.deviceSession.phase == .connecting {
             VStack {
@@ -1425,7 +1439,7 @@ struct HomeView: View {
                             Text("Route paused until iOS confirms Accessory GPS again.")
                                 .font(.subheadline)
                         }
-                        if session.canRefreshServices || session.canQuickRefreshServices || session.refreshingServices {
+                        if session.canRefreshServices || session.refreshingServices {
                             LocationRefreshGuide(session: session, stop: appModel.stopLocationSession)
                         } else {
                             if let diagnosis = session.friendlyDiagnosis {
@@ -1453,25 +1467,9 @@ struct HomeView: View {
                                 .font(.subheadline.weight(.medium))
                                 .lineLimit(1)
                             Spacer(minLength: 4)
-                            if session.canQuickRefreshServices {
-                                Button("Refresh GPS") {
-                                    session.beginServicesRefresh()
-                                }
-                                .font(.caption.weight(.semibold))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(Color.orange.opacity(0.16), in: Capsule())
-                                .foregroundStyle(.orange)
-                            }
                             Button("Cancel", action: appModel.stopLocationSession)
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(.secondary)
-                        }
-                        if let diagnosis = session.friendlyDiagnosis {
-                            Text(diagnosis)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                     .padding(.horizontal, 14)
@@ -1487,6 +1485,14 @@ struct HomeView: View {
             .zIndex(11)
         }
 #endif
+    }
+
+    // An outstanding check still belongs to the submitted point, not the preview.
+    private var isPreviewingAnotherAccessoryPoint: Bool {
+        guard !appModel.isRunningRouteSession, appModel.deviceSession.canRetargetAccessory,
+              let selection = mapModel.selectedLocation else { return false }
+        let submittedID = appModel.deviceSession.pendingAccessoryTargetID ?? activeFixedTarget?.id
+        return submittedID != nil && submittedID != selection.id
     }
 
     private var needsPairingPrompt: Bool {
@@ -1701,7 +1707,10 @@ struct HomeView: View {
     }
 
     private func resumeInterruptedSession(_ recovery: SessionRecoveryRecord) {
-        appModel.setLocationMethod(recovery.locationMethod ?? .developer)
+        let method = recovery.locationMethod ?? .developer
+        guard appModel.isReady(for: method) else { return }
+        appModel.setLocationMethod(method)
+        guard appModel.locationMethod == method else { return }
         recoveredWalkError = nil
         customRouteWaypoints = nil
 
